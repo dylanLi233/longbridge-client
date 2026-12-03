@@ -404,6 +404,27 @@ impl LbClient {
         .await
     }
 
+    /// ETF 评级与风格信息。普通股票会返回空字段。
+    pub async fn stock_info_etf_info(&self, counter_id: &str) -> Result<RestResponse<Value>> {
+        self.get(
+            "/v1/stock-info/etf-info",
+            &[("counter_id", counter_id)],
+        )
+        .await
+    }
+
+    /// ETF 持仓配置。普通股票会返回空的 `info` 数组。
+    pub async fn stock_info_asset_allocation(
+        &self,
+        counter_id: &str,
+    ) -> Result<RestResponse<Value>> {
+        self.get(
+            "/v2/stock-info/asset-allocation",
+            &[("counter_id", counter_id)],
+        )
+        .await
+    }
+
     pub async fn social_activities_featured(&self) -> Result<RestResponse<Value>> {
         self.get("/v3/social/activities/featured", &[]).await
     }

@@ -52,7 +52,7 @@ pub(crate) use screener::{ScreenerQuoteDetail, ScreenerQuotePreview};
 use quant::QuantData;
 pub use stock_details::{FinancialConsensus, FinancialMetricKey, FinancialPeriod, Shareholders};
 pub use topics::Topics;
-pub use wiki::StockWiki;
+pub use wiki::{EtfData, StockWiki};
 
 /// UI 内部细粒度事件，让各 Dock 面板按需刷新
 #[derive(Debug, Clone)]
@@ -2395,7 +2395,7 @@ mod market_page_tests {
         };
         assert!(cx.debug_bounds("stock-chart-title-price").is_some());
         assert!(cx.debug_bounds("stock-quote-last").is_some());
-        for tab in ["期权", "财务", "预测", "估值", "股东", "简况", "图表"] {
+        for tab in ["期权", "ETF", "财务", "预测", "估值", "股东", "简况", "图表"] {
             select_tab(cx, tab, false);
             if matches!(tab, "估值" | "简况") {
                 assert!(cx.debug_bounds("stock-quote-facts").is_some(), "{tab}");

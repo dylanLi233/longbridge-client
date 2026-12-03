@@ -25,6 +25,33 @@ pub struct StockWiki {
     pub dividends: Vec<DividendRecord>,
     /// 一致预期（按季度，含未来期）
     pub consensus: Vec<ConsensusPeriod>,
+    /// ETF 评级、风格和持仓。非 ETF 标的为 `None`。
+    pub etf: Option<EtfData>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EtfData {
+    /// `/v1/stock-info/etf-info` 原始对象，字段会随市场和 ETF 类型变化。
+    pub info: Value,
+    /// `/v2/stock-info/asset-allocation` 的 `info` 行。
+    pub allocation: Vec<Value>,
+}
+
+impl EtfData {
+    fn has_data(&self) -> bool {
+        has_meaningful_value(&self.info) || !self.allocation.is_empty()
+    }
+}
+
+fn has_meaningful_value(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
+        Value::String(value) => !value.trim().is_empty(),
+        Value::Array(values) => values.iter().any(has_meaningful_value),
+        Value::Object(values) => values.values().any(has_meaningful_value),
+    }
 }
 
 /// `/stock-info/valuation-detail` 的 `stocks` 段
@@ -134,9 +161,13 @@ impl ConsensusPeriod {
 pub(super) async fn load(client: &LbClient, symbol: &str) -> Option<StockWiki> {
     let counter_id = desktop_counter_id(symbol);
     let mut wiki = StockWiki::default();
+    let mut etf = EtfData::default();
 
     if let Ok(response) = client.wiki_valuation_detail(&counter_id, "pe_ttm").await {
-        wiki.industry_peers = IndustryPeers::from_value(response.data.get("stocks")?);
+        wiki.industry_peers = response
+            .data
+            .get("stocks")
+            .and_then(IndustryPeers::from_value);
     }
     if let Ok(response) = client.wiki_dividend_feed(&counter_id).await
         && let Some(rows) = response.data.get("list").and_then(Value::as_array)
@@ -155,7 +186,26 @@ pub(super) async fn load(client: &LbClient, symbol: &str) -> Option<StockWiki> {
             .collect();
     }
 
-    (wiki.industry_peers.is_some() || !wiki.dividends.is_empty() || !wiki.consensus.is_empty())
+    if let Ok(response) = client.stock_info_etf_info(&counter_id).await {
+        etf.info = response.data;
+    }
+    if let Ok(response) = client.stock_info_asset_allocation(&counter_id).await {
+        etf.allocation = response
+            .data
+            .get("info")
+            .and_then(Value::as_array)
+            .cloned()
+            .or_else(|| response.data.as_array().cloned())
+            .unwrap_or_default();
+    }
+    if etf.has_data() {
+        wiki.etf = Some(etf);
+    }
+
+    (wiki.industry_peers.is_some()
+        || !wiki.dividends.is_empty()
+        || !wiki.consensus.is_empty()
+        || wiki.etf.is_some())
         .then_some(wiki)
 }
 
@@ -180,6 +230,25 @@ mod tests {
     #[test]
     fn peers_empty_returns_none() {
         assert!(IndustryPeers::from_value(&json!({})).is_none());
+    }
+
+    #[test]
+    fn empty_etf_payload_is_not_data() {
+        let empty = EtfData {
+            info: json!({
+                "counter_id": "",
+                "rating": 0,
+                "invest_style_description": "",
+            }),
+            allocation: Vec::new(),
+        };
+        assert!(!empty.has_data());
+
+        let populated = EtfData {
+            info: json!({"counter_id": "ST/US/QQQ"}),
+            allocation: Vec::new(),
+        };
+        assert!(populated.has_data());
     }
 
     #[test]

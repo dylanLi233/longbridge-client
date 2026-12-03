@@ -11,6 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use lb_contract::Candle;
+use serde_json::Value;
 
 use crate::{
     pages::{data_empty, data_login, market::{index_session_points, timeline_y_domain}},
@@ -21,7 +22,7 @@ use crate::{
     },
     store::{
         FinancialMetricKey, FinancialPeriod, IndexTimeline, QuoteStoreEntity, QuoteStoreUiEvent,
-        RemoteData, Shareholders,
+        RemoteData, Shareholders, StockWiki,
     },
 };
 
@@ -31,6 +32,7 @@ mod options;
 pub enum StockDetailTab {
     #[default]
     Chart,
+    Etf,
     Financials,
     Forecast,
     Valuation,
@@ -43,6 +45,7 @@ impl StockDetailTab {
     fn label(self) -> &'static str {
         match self {
             StockDetailTab::Chart => "图表",
+            StockDetailTab::Etf => "ETF",
             StockDetailTab::Financials => "财务",
             StockDetailTab::Forecast => "预测",
             StockDetailTab::Valuation => "估值",
@@ -55,6 +58,7 @@ impl StockDetailTab {
     fn unavailable(self) -> &'static str {
         match self {
             Self::Chart => "K 线行情暂不可用",
+            Self::Etf => "ETF 数据暂不可用",
             Self::Financials => "财务数据暂不可用",
             Self::Forecast => "盈利预测暂不可用",
             Self::Valuation => "估值数据暂不可用",
@@ -110,6 +114,137 @@ fn chart_ticker(symbol: &str) -> &str {
         Some((ticker, "US" | "HK" | "SH" | "SZ" | "SG")) => ticker,
         _ => code,
     }
+}
+
+fn etf_value(value: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        let value = value.get(*key)?;
+        match value {
+            Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
+            Value::Number(number) if number.as_f64().is_some_and(|value| value != 0.0) => {
+                Some(number.to_string())
+            }
+            Value::Bool(true) => Some("是".into()),
+            _ => None,
+        }
+    })
+}
+
+fn etf_row_name(row: &Value, index: usize) -> String {
+    etf_value(
+        row,
+        &[
+            "name",
+            "security_name",
+            "stock_name",
+            "fund_name",
+            "symbol",
+            "counter_id",
+        ],
+    )
+    .unwrap_or_else(|| format!("成分 {index}"))
+}
+
+fn etf_row_weight(row: &Value) -> String {
+    etf_value(
+        row,
+        &["weight", "ratio", "percentage", "proportion", "weight_percent"],
+    )
+    .unwrap_or_else(|| "—".into())
+}
+
+fn etf_section_header(title: &str, cx: &Context<ChartPanel>) -> Div {
+    div()
+        .w_full()
+        .px_3()
+        .pt_2()
+        .pb_1()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().muted_foreground)
+        .child(title.to_owned())
+}
+
+fn etf_kv_row(label: &str, value: String, cx: &Context<ChartPanel>) -> Div {
+    h_flex()
+        .w_full()
+        .px_3()
+        .py_0p5()
+        .justify_between()
+        .text_xs()
+        .child(div().text_color(cx.theme().muted_foreground).child(label.to_owned()))
+        .child(div().text_color(cx.theme().foreground).child(value))
+}
+
+fn render_etf_data(wiki: &StockWiki, cx: &Context<ChartPanel>) -> AnyElement {
+    let Some(etf) = wiki.etf.as_ref() else {
+        return data_empty("该标的暂无 ETF 数据", cx).into_any_element();
+    };
+
+    let mut sections = Vec::new();
+    let info_rows: &[(&str, &[&str])] = &[
+        (
+            "基金规模",
+            &["scale_txt_value", "scale_description", "fund_size"],
+        ),
+        (
+            "投资风格",
+            &["invest_style_description", "style_txt_value"],
+        ),
+        ("评级", &["rating", "rating_date"]),
+    ];
+    let mut info_section = v_flex().w_full().border_b_1().border_color(cx.theme().border);
+    let mut info_count = 0;
+    for (label, keys) in info_rows {
+        if let Some(value) = etf_value(&etf.info, keys) {
+            info_section = info_section.child(etf_kv_row(label, value, cx));
+            info_count += 1;
+        }
+    }
+    if info_count > 0 {
+        sections.push(
+            info_section
+                .child(etf_section_header("ETF 概览", cx))
+                .into_any_element(),
+        );
+    }
+
+    if !etf.allocation.is_empty() {
+        let mut allocation = v_flex().w_full().border_b_1().border_color(cx.theme().border);
+        allocation = allocation.child(etf_section_header("资产配置", cx));
+        for (index, row) in etf.allocation.iter().take(12).enumerate() {
+            allocation = allocation.child(etf_kv_row(
+                &etf_row_name(row, index + 1),
+                etf_row_weight(row),
+                cx,
+            ));
+        }
+        sections.push(allocation.into_any_element());
+    }
+
+    if !wiki.dividends.is_empty() {
+        let mut dividends = v_flex().w_full().border_b_1().border_color(cx.theme().border);
+        dividends = dividends.child(etf_section_header("分红记录", cx));
+        for row in wiki.dividends.iter().take(8) {
+            let label = row.ex_date.as_deref().unwrap_or("—");
+            let value = row.desc.as_deref().unwrap_or("—").to_owned();
+            dividends = dividends.child(etf_kv_row(label, value, cx));
+        }
+        sections.push(dividends.into_any_element());
+    }
+
+    if sections.is_empty() {
+        return data_empty("该标的暂无 ETF 数据", cx).into_any_element();
+    }
+
+    v_flex()
+        .debug_selector(|| "stock-etf-data".into())
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scrollbar()
+        .children(sections)
+        .into_any_element()
 }
 
 impl Panel for ChartPanel {
@@ -233,7 +368,16 @@ impl ChartPanel {
         let period = self.financial_period;
         match self.active_tab {
             StockDetailTab::Options => self.store.update(cx, QuoteStoreEntity::load_options),
-            _ if store.selected_symbol().starts_with("IX/") => {}
+            StockDetailTab::Etf
+            | StockDetailTab::Financials
+            | StockDetailTab::Forecast
+            | StockDetailTab::Shareholders
+            | StockDetailTab::Valuation
+            | StockDetailTab::Profile
+                if store.selected_symbol().starts_with("IX/") => {}
+            StockDetailTab::Etf if retry || matches!(store.wiki(), RemoteData::Idle) => {
+                self.store.update(cx, QuoteStoreEntity::load_wiki);
+            }
             StockDetailTab::Valuation | StockDetailTab::Profile => {
                 let load_intro = self.active_tab == StockDetailTab::Profile
                     && matches!(store.financial_hub(), RemoteData::Idle | RemoteData::LoginRequired);
@@ -411,6 +555,11 @@ impl ChartPanel {
         self.render_stock_detail(state, |data| render_shareholder_rows(data, cx), cx)
     }
 
+    fn render_etf(&self, cx: &Context<Self>) -> AnyElement {
+        let state = self.store.read(cx).wiki_snapshot();
+        self.render_stock_detail(&state, |wiki| render_etf_data(wiki, cx), cx)
+    }
+
     fn render_quote_facts(&self, tab: StockDetailTab, cx: &Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         self.render_stock_detail(store.stock_quote_detail(), |result| {
@@ -481,6 +630,7 @@ impl ChartPanel {
         const TABS: &[StockDetailTab] = &[
             StockDetailTab::Chart,
             StockDetailTab::Options,
+            StockDetailTab::Etf,
             StockDetailTab::Financials,
             StockDetailTab::Forecast,
             StockDetailTab::Valuation,
@@ -1025,6 +1175,7 @@ impl Render for ChartPanel {
                     .into_any_element(),
                 StockDetailTab::Financials
                 | StockDetailTab::Forecast
+                | StockDetailTab::Etf
                 | StockDetailTab::Shareholders
                 | StockDetailTab::Valuation
                 | StockDetailTab::Profile
@@ -1035,6 +1186,7 @@ impl Render for ChartPanel {
                 StockDetailTab::Financials => self.render_financials(false, cx).into_any_element(),
                 StockDetailTab::Forecast => self.render_financials(true, cx).into_any_element(),
                 StockDetailTab::Shareholders => self.render_shareholders(cx),
+                StockDetailTab::Etf => self.render_etf(cx),
                 StockDetailTab::Options => self.render_options(cx),
                 tab @ (StockDetailTab::Valuation | StockDetailTab::Profile) => {
                     self.render_quote_facts(tab, cx)
