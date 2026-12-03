@@ -1,0 +1,3795 @@
+{
+  "_comment": "Mock 回放数据 — 2026-11-25 真实抓包（长桥客户端私有接口 200 响应）",
+  "_usage": "MockSource 按 path 查表返回；trade_status 数值含义见 CONTRACT.md",
+  "generated_at": "2026-11-25 20:06",
+  "responses_by_path": {
+    "/v2/auth/captcha": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "captcha": {
+          "geetest_id": "6a02aedfa6b0fc5798bf90e726fc2b03",
+          "one_pass_key": "6b8e020eb28a8edbebf62a9f9577c796",
+          "geetest_ids": {
+            "common": "6a02aedfa6b0fc5798bf90e726fc2b03",
+            "email": "test@example.invalid",
+            "sms": "8c0c9a6bf38f939c5ce68f7a4b369dc4"
+          },
+          "switch": false,
+          "google_switch": false,
+          "geetest_switch": false,
+          "tencent_switch": false,
+          "tencent_id": "194569403",
+          "tencent_ids": {
+            "common": "194569403",
+            "email": "test@example.invalid",
+            "sms": "191866906",
+            "unperceptive": "196878141"
+          },
+          "google_key": "test-google-key",
+          "google_web_key": "test-google-key"
+        },
+        "alk": ""
+      }
+    },
+    "/v1/auth/request_scan_login": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "token": "test-token",
+        "expires_in": "120"
+      }
+    },
+    "/v1/config/for_app": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "id": "5636",
+        "entity_product_id": "2282",
+        "type": "config_pc_ui",
+        "account_channel": "",
+        "org_id": "0",
+        "app_id": "longbridge",
+        "config": {
+          "account_login_token": false,
+          "config_pc_ui": "",
+          "desktop_scan_use_h5": true,
+          "device_binding_guide": false,
+          "devices_bound_to_account": false,
+          "dial_code_blacklist": "",
+          "dial_code_hotlist": "CN,MO,HK,TW,SG",
+          "gpui_layout_update": "{\n  \"stocks\": {\n    \"13\": {\n      \"zh-CN\": [\"新增网格交易，波段交易利器\", \"资金流向移到右栏\", \"盯盘区更紧凑\"],\n      \"zh-HK\": [\"新增網格交易，波段交易利器\", \"資金流向移到右欄\", \"盯盤區更緊湊\"],\n      \"en\": [\"Grid trading, built for swing traders\", \"Capital flow moved to the right column\", \"More compact monitoring area\"]\n    }\n  }\n}",
+          "h5_domain_activity": "https://longbridge.activity.wbrks.com",
+          "h5_domain_app": "https://longbridge.app.wbrks.com",
+          "pro_login_main_channels": [
+            "Phone",
+            "Account",
+            "Email"
+          ],
+          "stock_logo_setting": true,
+          "third_party_login": [
+            "Google",
+            "Facebook",
+            "Apple"
+          ],
+          "web_domain": "https://longportapp.com",
+          "web_domain_china": "https://longportapp.cn"
+        },
+        "published_config": null,
+        "status": "2",
+        "version": "21",
+        "publish_at": "1788509935",
+        "created_at": "1691546313",
+        "updated_at": "1788509935",
+        "extension": "",
+        "entity_id": "0",
+        "tag": "",
+        "target_type": "entity_product",
+        "target_id": "2282",
+        "tpl_config": {},
+        "audit_status": 0,
+        "form_items": [],
+        "x_data_from": ""
+      }
+    },
+    "/v1/auth/scan_login": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "credentials": {
+          "token": "test-token",
+          "refresh_token": "test-token",
+          "wtt_b_token": "test-token"
+        },
+        "member_info": {
+          "member": {
+            "uuid": "test-account-id",
+            "mobile": "00000000000",
+            "email": "test@example.invalid",
+            "lang": "zh-CN",
+            "country_code": "86",
+            "nickname": "test-user",
+            "desc": "",
+            "real_name": "test-user",
+            "gender": 0,
+            "email_check": false,
+            "avatar": "https://example.invalid/avatar.png",
+            "has_support_manager": false,
+            "can_nick_modified": true,
+            "member_id": "test-account-id",
+            "user_region": "CN",
+            "member_account": "test-account-id"
+          },
+          "setting": {
+            "asset_us_option_extend_price": "NO",
+            "asset_us_overnightprice": "NO",
+            "asset_us_prepostprice": "YES",
+            "auto_exchange": "NO",
+            "change_unit_notice": "YES",
+            "close_position_conflict_notice": "YES",
+            "commission_card": "NO",
+            "cost_includes_expenses": "NO",
+            "cost_type": "2",
+            "currency_preference": "USD",
+            "delegated_orders_panel": "YES",
+            "desktop_config": "",
+            "desktop_layout": "",
+            "desktop_layout_auto": "",
+            "device_max_nums": "3",
+            "earnings_m": "YES",
+            "exright_m": "YES",
+            "extend_session_price_priority": "NO",
+            "financing_double_check": "YES",
+            "header_data": "general:lpr,appl,camt,bal,ytd,to,cap,in|fund:nav,appl,1w,1m,ytd,1y,fa|options:lpr,appl,chg,amt,oi,iv,ed",
+            "hide_empty_group": "NO",
+            "hold_column_order": "",
+            "hold_option_order": "",
+            "lang": "auto",
+            "lb_currency_preference": "HKD",
+            "list_interaction": "optional|YES",
+            "live_m": "YES",
+            "login_notice_email": "test@example.invalid",
+            "login_notice_sms": "NO",
+            "market_order_reminder": "YES",
+            "message_prompt": "live,action,financial,news",
+            "mini_chart_priority": "NO",
+            "options_tab_layout": "T",
+            "options_tab_sort": "lastdone:1,bid:1,ask:1,increase_percent:1,increase:1,amount:1,balance:1,open_interest:1,implied_volatility:1,premium:1,delta:1,gamma:1,vega:1,theta:1,rho:1,high:1,low:1,open:1",
+            "p_trade_auth": "YES",
+            "position_marker": "NO|tag",
+            "quote_tab_order": "1",
+            "recommend": "NO",
+            "repeat_order_risk": "YES",
+            "show_delisted_holdings": "YES",
+            "show_zero_hold": "YES",
+            "stock_color_preference": "green_up",
+            "stock_style": "auto",
+            "subscribe_order_stock": "YES",
+            "symbol_change_m": "YES",
+            "symbol_delist_m": "YES",
+            "theme_preference": "light",
+            "time_zone": "Asia/Shanghai",
+            "token_expire": "test-token",
+            "token_expire_unit": "test-token",
+            "trade_double_check": "YES",
+            "trade_expires_in": "7200",
+            "trade_limit_notice": "YES",
+            "trade_sound_on": "YES",
+            "two_factors_check": "close",
+            "wch_market_order": "US,SG,HK,CN",
+            "wch_market_order_on": "YES",
+            "wch_module_order": "US:idx,rdn,pcg,ocg,lht,etf,mrk,ihm,cpt,ise,olt|HK:idx,rdn,pcg,lht,nsk,mrk,ah,ihm,cpt,ise|CN:idx,rdn,pcg,lht,mrk,ah,ihm,ise|SG:idx,rdn,pcg,lht,mrk,ihm,ise",
+            "wch_options_clear": "monday",
+            "wch_order": "US|HK,CN,SG",
+            "wch_order_on": "YES"
+          },
+          "security": {
+            "password_set": false,
+            "trade_password_set": false,
+            "force_change_password": false
+          },
+          "level_info": {
+            "base": 0,
+            "verify_info": []
+          },
+          "account": {
+            "no": "",
+            "list": []
+          }
+        },
+        "scan_app_id": "longbridge_sg"
+      }
+    },
+    "/streams/event_tracking_log/records": {
+      "code": 200,
+      "message": "succeed",
+      "data": "data report succeed"
+    },
+    "/v2/member/info": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "member": {
+          "uuid": "test-account-id",
+          "phone_number": "00000000000",
+          "email": "test@example.invalid",
+          "lang": "en",
+          "country_code": "86",
+          "nickname": "test-user",
+          "desc": "",
+          "real_name": "test-user",
+          "gender": 0,
+          "email_check": false,
+          "avatar": "https://example.invalid/avatar.png",
+          "has_support_manager": false,
+          "can_nick_modified": true,
+          "mobile": "00000000000",
+          "member_id": "test-account-id",
+          "support_manage_id": "0",
+          "user_region": "CN",
+          "pi_us": "",
+          "account": "test-account",
+          "ms_id": "longbridge"
+        },
+        "setting": {},
+        "level_info": {
+          "base": 0,
+          "verify_info": []
+        },
+        "security": {
+          "password_set": false,
+          "trade_password_set": false,
+          "force_change_password": false
+        },
+        "account": {
+          "no": "",
+          "list": []
+        },
+        "setting_updated_at": "1785246505"
+      }
+    },
+    "/v3/account/list": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "status": [
+          {
+            "state": "9",
+            "open_rate": 0,
+            "sip_state": "5",
+            "ckaut_state": "5",
+            "next_step": "",
+            "card_type": 0,
+            "reason": "",
+            "face_merchant": "",
+            "submitted_at": "1795506803",
+            "account_channel": "lb_papertrading",
+            "account_open": true,
+            "account_name": "",
+            "no": "test-account",
+            "deposit": true,
+            "trade": false,
+            "location": "",
+            "aaid": "test-account-id",
+            "options_agree": true,
+            "org": {
+              "entity": "Stock Trading Simulate System",
+              "org_id": "1",
+              "logo": "https://pub.lbctrl.com/files/2023/0/9dBWyK365HsRbqoKczkNWZrrbVGioEBa/Group_626553.webp",
+              "icon": "https://pub.lbctrl.com/files/2023/0/VZdTZZQAgG6HVGi6YJmnk1XQcGbPxFP4/tg_standard.png",
+              "name": "Demo A/C",
+              "account_channel": ""
+            },
+            "setting_updated_at": "1795506803",
+            "t_pwd": true,
+            "account_type": "M",
+            "setting": {
+              "p_trade_auth": "NO",
+              "trade_2fa_device_totp_auth": "test-otp",
+              "trade_2fa_totp_auth": "test-otp",
+              "trade_expires_in": "1800"
+            },
+            "parent_aaid": "test-account-id",
+            "client_type": 1,
+            "client_detail_type": "0",
+            "mark": [
+              "demo"
+            ],
+            "account_state": 1,
+            "disable": false,
+            "check_trade": false,
+            "close_deposit_guide": false,
+            "is_master_totp_device": false,
+            "step_process": "",
+            "open_account_at": "1795506803",
+            "can_modify": true,
+            "crypto_opened": false,
+            "verify_state": "9",
+            "reason_title": "",
+            "srs_no": "",
+            "cpf_no": ""
+          },
+          {
+            "state": "0",
+            "open_rate": 0,
+            "sip_state": "0",
+            "ckaut_state": "0",
+            "next_step": "upload",
+            "card_type": 0,
+            "reason": "",
+            "face_merchant": "zoloz",
+            "submitted_at": "0",
+            "account_channel": "lb_sg",
+            "account_open": false,
+            "account_name": "Longbridge (Singapore) A/C",
+            "no": "",
+            "deposit": false,
+            "trade": false,
+            "location": "",
+            "aaid": "test-account-id",
+            "options_agree": false,
+            "org": {
+              "entity": "Long Bridge Securities Pte Ltd",
+              "org_id": "1",
+              "logo": "https://assets.lbctrl.com/uploads/1_573_mojijfif4w3lw9vr1h7_Group-1.png",
+              "icon": "https://pub.lbctrl.com/files/2023/0/uYeTCUucs165Zu4Tg9W9QZwaSA5FeanM/Group6267472x.png",
+              "name": "Longbridge (Singapore) A/C",
+              "account_channel": ""
+            },
+            "setting_updated_at": "0",
+            "t_pwd": false,
+            "account_type": "M",
+            "setting": {},
+            "parent_aaid": "test-account-id",
+            "client_type": 0,
+            "client_detail_type": "",
+            "mark": [],
+            "account_state": 0,
+            "disable": false,
+            "check_trade": false,
+            "close_deposit_guide": false,
+            "is_master_totp_device": false,
+            "step_process": "",
+            "open_account_at": "0",
+            "can_modify": true,
+            "crypto_opened": false,
+            "verify_state": "0",
+            "reason_title": "",
+            "srs_no": "",
+            "cpf_no": ""
+          }
+        ],
+        "allow_open_broker_nums": 0,
+        "external_links": []
+      }
+    },
+    "/v2/quote/app_config": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "has_update": false,
+        "hash_code": "",
+        "file_data": ""
+      }
+    },
+    "/v1/quote/market/status": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "market_time": [
+          {
+            "market": "US",
+            "trade_status": 201,
+            "timestamp": "1795606461",
+            "delay_trade_status": 201,
+            "delay_timestamp": "1795605561",
+            "sub_status": 20100,
+            "delay_sub_status": 20100
+          },
+          {
+            "market": "HK",
+            "trade_status": 108,
+            "timestamp": "1795606461",
+            "delay_trade_status": 108,
+            "delay_timestamp": "1795605561",
+            "sub_status": 10800,
+            "delay_sub_status": 10800
+          },
+          {
+            "market": "CN",
+            "trade_status": 108,
+            "timestamp": "1795606461",
+            "delay_trade_status": 108,
+            "delay_timestamp": "1795605561",
+            "sub_status": 10800,
+            "delay_sub_status": 10800
+          },
+          {
+            "market": "SG",
+            "trade_status": 108,
+            "timestamp": "1795606461",
+            "delay_trade_status": 108,
+            "delay_timestamp": "1795605561",
+            "sub_status": 10800,
+            "delay_sub_status": 10800
+          }
+        ]
+      }
+    },
+    "/v1/portfolio/currency/list": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "configs": [
+          {
+            "id": "2",
+            "currency": "HKD",
+            "currency_iso": "HKD",
+            "symbol": "HKD",
+            "icon": "HK$",
+            "logo": "https://pub.lbctrl.com/files/202206/EywZsC4Tdvg9GzBV/tb_round_HK_3x.png",
+            "abbreviation_multi_name": "{\"zh-CN\":\"港币\",\"zh-HK\":\"港幣\",\"en\":\"HKD\"}",
+            "multi_name": "{\"zh-CN\":\" 港元\",\"zh-HK\":\"港元\",\"en\":\"HKD\"}",
+            "min_exchange_amount": "1",
+            "min_withdrawal_amount": "0",
+            "exchange_rate_precision": 4,
+            "amount_precision": 2,
+            "amount_round_mode": "truncate",
+            "json_config": "{\"app_show\":\"yes\",\"support_withdraw\":\"yes\",\"support_exchange\":\"yes\",\"support_deposit\":\"yes\"}",
+            "account_channel": "lb_papertrading",
+            "remarks": "",
+            "standard_money": "yes",
+            "supports": {
+              "app_show": "yes",
+              "support_withdraw": "yes",
+              "support_exchange": "yes",
+              "support_deposit": "yes"
+            },
+            "cash_amount": ""
+          },
+          {
+            "id": "1",
+            "currency": "USD",
+            "currency_iso": "USD",
+            "symbol": "USD",
+            "icon": "$",
+            "logo": "https://pub.lbctrl.com/files/202206/ah2LX2ReGW3usDid/tb_round_US_3x.png",
+            "abbreviation_multi_name": "{\"zh-CN\":\"美元\",\"zh-HK\":\"美元\",\"en\":\"USD\"}",
+            "multi_name": "{\"zh-CN\":\"美元\",\"zh-HK\":\"美元\",\"en\":\"USD\"}",
+            "min_exchange_amount": "1",
+            "min_withdrawal_amount": "0",
+            "exchange_rate_precision": 4,
+            "amount_precision": 2,
+            "amount_round_mode": "truncate",
+            "json_config": "{\"app_show\":\"yes\",\"support_withdraw\":\"yes\",\"support_exchange\":\"yes\",\"support_deposit\":\"yes\"}",
+            "account_channel": "lb_papertrading",
+            "remarks": "",
+            "standard_money": "no",
+            "supports": {
+              "app_show": "yes",
+              "support_withdraw": "yes",
+              "support_exchange": "yes",
+              "support_deposit": "yes"
+            },
+            "cash_amount": ""
+          },
+          {
+            "id": "3",
+            "currency": "CNH",
+            "currency_iso": "CNY",
+            "symbol": "",
+            "icon": "¥",
+            "logo": "https://pub.lbctrl.com/files/202206/rFQXwaZZZvJqMuk8/tb_round_CN_3x.png",
+            "abbreviation_multi_name": "{\"zh-CN\":\"离岸人民币\",\"zh-HK\":\"離岸人民幣\",\"en\":\"CNH\"}",
+            "multi_name": "{\"zh-CN\":\"离岸人民币\",\"zh-HK\":\"離岸人民幣\",\"en\":\"CNH\"}",
+            "min_exchange_amount": "1",
+            "min_withdrawal_amount": "0",
+            "exchange_rate_precision": 4,
+            "amount_precision": 2,
+            "amount_round_mode": "truncate",
+            "json_config": "{\"app_show\":\"yes\",\"support_withdraw\":\"yes\",\"support_exchange\":\"yes\",\"support_deposit\":\"yes\"}",
+            "account_channel": "lb_papertrading",
+            "remarks": "",
+            "standard_money": "no",
+            "supports": {
+              "app_show": "yes",
+              "support_withdraw": "yes",
+              "support_exchange": "yes",
+              "support_deposit": "yes"
+            },
+            "cash_amount": ""
+          },
+          {
+            "id": "4",
+            "currency": "SGD",
+            "currency_iso": "SGD",
+            "symbol": "",
+            "icon": "$",
+            "logo": "https://assets.lbctrl.com/uploads/1_1_mo9xxybt8jlzrhl60u7_ScreenShot_2026-04-22_185943_093.png",
+            "abbreviation_multi_name": "{\"zh-CN\":\"新币\",\"zh-HK\":\"新币\",\"en\":\"SGD\"}",
+            "multi_name": "{\"zh-CN\":\"新币\",\"zh-HK\":\"新币\",\"en\":\"SGD\"}",
+            "min_exchange_amount": "0",
+            "min_withdrawal_amount": "0",
+            "exchange_rate_precision": 8,
+            "amount_precision": 2,
+            "amount_round_mode": "round",
+            "json_config": "{\"app_show\":\"no\",\"support_withdraw\":\"no\",\"support_exchange\":\"no\",\"support_deposit\":\"no\"}",
+            "account_channel": "lb_papertrading",
+            "remarks": "",
+            "standard_money": "no",
+            "supports": {
+              "app_show": "no",
+              "support_withdraw": "no",
+              "support_exchange": "no",
+              "support_deposit": "no"
+            },
+            "cash_amount": ""
+          }
+        ]
+      }
+    },
+    "/v3/portfolio/asset/getexchangerates": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "universal_exchanges": {
+          "lb_papertrading": {
+            "spec_exchanges": {
+              "am": {
+                "exchanges": [
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "HKD",
+                    "bid_rate": 1,
+                    "offer_rate": 1,
+                    "average_rate": 1
+                  },
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "USD",
+                    "bid_rate": 7.0001,
+                    "offer_rate": 7.0001,
+                    "average_rate": 7.0001
+                  },
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "SGD",
+                    "bid_rate": 6.1442,
+                    "offer_rate": 6.1442,
+                    "average_rate": 6.1442
+                  },
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "CNY",
+                    "bid_rate": 1.1465,
+                    "offer_rate": 1.1465,
+                    "average_rate": 1.1465
+                  },
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "CNH",
+                    "bid_rate": 1.1465,
+                    "offer_rate": 1.1465,
+                    "average_rate": 1.1465
+                  }
+                ]
+              },
+              "reference": {
+                "exchanges": [
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "HKD",
+                    "bid_rate": 1,
+                    "offer_rate": 1,
+                    "average_rate": 1
+                  },
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "USD",
+                    "bid_rate": 7.0001,
+                    "offer_rate": 7.0001,
+                    "average_rate": 7.0001
+                  },
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "SGD",
+                    "bid_rate": 6.1442,
+                    "offer_rate": 6.1442,
+                    "average_rate": 6.1442
+                  },
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "CNY",
+                    "bid_rate": 1.1465,
+                    "offer_rate": 1.1465,
+                    "average_rate": 1.1465
+                  },
+                  {
+                    "base_currency": "HKD",
+                    "other_currency": "CNH",
+                    "bid_rate": 1.1465,
+                    "offer_rate": 1.1465,
+                    "average_rate": 1.1465
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/portfolio/fund_bond/general": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "fund_list": {
+          "pending_buy_orders": "",
+          "sold_pending_credit_orders": "",
+          "recent_trading_day": "0",
+          "list": [],
+          "account_channel": "lb_papertrading"
+        },
+        "bond_list": {
+          "pending_buy_orders": "",
+          "sold_pending_credit_orders": "",
+          "recent_trading_day": "0",
+          "list": [],
+          "account_channel": "lb_papertrading"
+        },
+        "other_list": {
+          "pending_buy_orders": "",
+          "sold_pending_credit_orders": "",
+          "recent_trading_day": "0",
+          "list": [],
+          "account_channel": "lb_papertrading"
+        },
+        "wm_list": {
+          "pending_buy_orders": "",
+          "sold_pending_credit_orders": "",
+          "recent_trading_day": "0",
+          "list": [],
+          "account_channel": "lb_papertrading"
+        }
+      }
+    },
+    "/v6/portfolio/detail": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "account": {
+          "account_no": "test-account-id",
+          "available_cash": "14144300.00",
+          "max_purchase": "14144300.00",
+          "credit_limit": "3200000.00",
+          "today_pl": "",
+          "margin_call": "0",
+          "f_indicator": "NO",
+          "t_times": -1,
+          "cash_balance": [
+            {
+              "currency": "USD",
+              "balance": "1000000.00",
+              "frozen_buy_cash": "0.00",
+              "external_amount": "0",
+              "total_amount": "1000000.00",
+              "margin_amount": "0.00",
+              "dividends_in_transit": "0.00",
+              "total_amount_ex_mmf": "1000000.00"
+            },
+            {
+              "currency": "HKD",
+              "balance": "1000000.00",
+              "frozen_buy_cash": "0.00",
+              "external_amount": "0",
+              "total_amount": "1000000.00",
+              "margin_amount": "0.00",
+              "dividends_in_transit": "0.00",
+              "total_amount_ex_mmf": "1000000.00"
+            },
+            {
+              "currency": "SGD",
+              "balance": "1000000.00",
+              "frozen_buy_cash": "0.00",
+              "external_amount": "0",
+              "total_amount": "1000000.00",
+              "margin_amount": "0.00",
+              "dividends_in_transit": "0.00",
+              "total_amount_ex_mmf": "1000000.00"
+            }
+          ],
+          "credit_limit_update_time": "1795608276",
+          "unit_trust_cash_balance": [],
+          "interest_update_time": "0",
+          "margin_within_day": "0.00",
+          "initial_margin": "0.00",
+          "maintenance_margin": "0.00",
+          "channel_currency": "HKD",
+          "bond_balance": [],
+          "other_balance": [],
+          "wm_balance": []
+        },
+        "mmf": {
+          "status": 0,
+          "holdings": []
+        },
+        "stockhold": {
+          "holdings": []
+        },
+        "liquidation": {
+          "list": [
+            {
+              "market": "HK",
+              "start_at": "09:00",
+              "end_at": "09:00",
+              "next_close_start": "1795739400",
+              "next_close_end": "1795739400"
+            },
+            {
+              "market": "US",
+              "start_at": "22:20",
+              "end_at": "22:20",
+              "next_close_start": "1795653000",
+              "next_close_end": "1795739400"
+            },
+            {
+              "market": "SG",
+              "start_at": "08:30",
+              "end_at": "08:30",
+              "next_close_start": "1795739400",
+              "next_close_end": "1795739400"
+            },
+            {
+              "market": "CN",
+              "start_at": "09:00",
+              "end_at": "09:15",
+              "next_close_start": "1795739400",
+              "next_close_end": "1795739400"
+            },
+            {
+              "market": "VAHK",
+              "start_at": "07:20",
+              "end_at": "07:20",
+              "next_close_start": "1795566600",
+              "next_close_end": "1795653000"
+            }
+          ]
+        },
+        "account_channel": "lb_papertrading",
+        "us_option": {
+          "holdings": []
+        },
+        "crypto_hold": {
+          "holdings": []
+        },
+        "multi_leg": {
+          "holdings": []
+        },
+        "va_hold": {
+          "holdings": []
+        }
+      }
+    },
+    "/v1/config/file_url": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "list": [
+          {
+            "type": "config_whitelabel_pro_tenant",
+            "private": false,
+            "file_url": "https://assets.lbctrl.com/app-config/config_whitelabel_pro_tenant/lb_papertrading_1_1793877751.kv.json",
+            "bucket": "",
+            "file_key": "app-config/config_whitelabel_pro_tenant/lb_papertrading_1_1793877751.kv.json",
+            "version": "1793877751"
+          }
+        ],
+        "account_channel": "lb_papertrading",
+        "org_id": "1",
+        "app_id": "longbridge"
+      }
+    },
+    "/v1/portfolio/rms_gateway/get_account_risk_info": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "account_risk_infos": [
+          {
+            "account_risk_status": 0,
+            "total_asset": "14144300",
+            "im_margin": "0",
+            "mm_margin": "0",
+            "fm_margin": "0",
+            "warning_val": "0",
+            "main_currency": "HKD",
+            "available_buy_limit": "4200000",
+            "max_buy_limit": "14144300",
+            "trade_credit": "0",
+            "expired_at": "1795608276",
+            "option_nlv": "0",
+            "used_finance": "0"
+          },
+          {
+            "account_risk_status": 0,
+            "total_asset": "2302057.2247",
+            "im_margin": "0",
+            "mm_margin": "0",
+            "fm_margin": "0",
+            "warning_val": "0",
+            "main_currency": "SGD",
+            "available_buy_limit": "1520816.3797",
+            "max_buy_limit": "2302057.2247",
+            "trade_credit": "0",
+            "expired_at": "1795608276",
+            "option_nlv": "0",
+            "used_finance": "0"
+          },
+          {
+            "account_risk_status": 0,
+            "total_asset": "12336938.5085",
+            "im_margin": "0",
+            "mm_margin": "0",
+            "fm_margin": "0",
+            "warning_val": "0",
+            "main_currency": "CNH",
+            "available_buy_limit": "2791103.358",
+            "max_buy_limit": "12336938.5085",
+            "trade_credit": "0",
+            "expired_at": "1795608276",
+            "option_nlv": "0",
+            "used_finance": "0"
+          },
+          {
+            "account_risk_status": 0,
+            "total_asset": "2020585.4202",
+            "im_margin": "0",
+            "mm_margin": "0",
+            "fm_margin": "0",
+            "warning_val": "0",
+            "main_currency": "USD",
+            "available_buy_limit": "1457136.3266",
+            "max_buy_limit": "2020585.4202",
+            "trade_credit": "0",
+            "expired_at": "1795608276",
+            "option_nlv": "0",
+            "used_finance": "0"
+          }
+        ],
+        "buy_limit_currency_mode": 0
+      }
+    },
+    "/quote/index/statics": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "flatline": 80,
+        "rise_less_than_three": 422,
+        "rise_three_to_five": 51,
+        "rise_five_to_seven": 29,
+        "rise_more_than_seven": 18,
+        "rise_halted": 58,
+        "fall_less_than_three": 1564,
+        "fall_three_to_five": 1365,
+        "fall_five_to_seven": 963,
+        "fall_more_than_seven": 704,
+        "fall_halted": 49,
+        "timestamp": "1795593811"
+      }
+    },
+    "/newmarket/warrant/filter/config": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "filter": [
+          {
+            "title": "Types",
+            "key": "title_types",
+            "type": 1,
+            "items": [
+              {
+                "name": "Call",
+                "value": 0
+              },
+              {
+                "name": "Put",
+                "value": 1
+              },
+              {
+                "name": "Bull",
+                "value": 2
+              },
+              {
+                "name": "Bear",
+                "value": 3
+              },
+              {
+                "name": "Inline",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "title": "Issuer",
+            "key": "title_issuer",
+            "type": 1,
+            "items": [
+              {
+                "name": "CS",
+                "value": 1
+              },
+              {
+                "name": "JP",
+                "value": 3
+              },
+              {
+                "name": "MB",
+                "value": 4
+              },
+              {
+                "name": "SG",
+                "value": 8
+              },
+              {
+                "name": "BP",
+                "value": 9
+              },
+              {
+                "name": "BI",
+                "value": 11
+              },
+              {
+                "name": "CT",
+                "value": 12
+              },
+              {
+                "name": "HS",
+                "value": 14
+              },
+              {
+                "name": "UB",
+                "value": 15
+              },
+              {
+                "name": "DS",
+                "value": 18
+              },
+              {
+                "name": "GS",
+                "value": 19
+              },
+              {
+                "name": "EA",
+                "value": 50
+              },
+              {
+                "name": "HT",
+                "value": 81
+              },
+              {
+                "name": "VT",
+                "value": 82
+              },
+              {
+                "name": "MS",
+                "value": 83
+              },
+              {
+                "name": "GJ",
+                "value": 84
+              }
+            ]
+          },
+          {
+            "title": "Expiry Date",
+            "key": "title_expiry_date",
+            "type": 1,
+            "items": [
+              {
+                "name": "<3 months",
+                "value": 1
+              },
+              {
+                "name": "3-6 months",
+                "value": 2
+              },
+              {
+                "name": "<6-12 months",
+                "value": 3
+              },
+              {
+                "name": ">12 months",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "title": "ITM/OTM",
+            "key": "title_moneyness",
+            "type": 1,
+            "items": [
+              {
+                "name": "ITM",
+                "value": 1
+              },
+              {
+                "name": "OTM",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "title": "Status",
+            "key": "title_status",
+            "type": 1,
+            "items": [
+              {
+                "name": "Normal",
+                "value": 4
+              },
+              {
+                "name": "New",
+                "value": 3
+              },
+              {
+                "name": "Suspend",
+                "value": 2
+              }
+            ]
+          }
+        ],
+        "heads": [
+          {
+            "name": "LastDone",
+            "key": "last_done",
+            "sort": 0
+          },
+          {
+            "name": "%Change",
+            "key": "chg",
+            "sort": 1
+          },
+          {
+            "name": "Change",
+            "key": "change",
+            "sort": 2
+          },
+          {
+            "name": "Volume",
+            "key": "amount",
+            "sort": 3
+          },
+          {
+            "name": "Turnover",
+            "key": "balance",
+            "sort": 4
+          },
+          {
+            "name": "Expiry Date",
+            "key": "wt_expiry_date",
+            "sort": 5
+          },
+          {
+            "name": "Strike",
+            "key": "wt_strike_price",
+            "sort": 6
+          },
+          {
+            "name": "Upper Strike",
+            "key": "wt_strike_price_floor",
+            "sort": 7
+          },
+          {
+            "name": "Lower Strike",
+            "key": "wt_strike_price_ceiling",
+            "sort": 8
+          },
+          {
+            "name": "O/S QTY",
+            "key": "wt_outstanding_qty",
+            "sort": 9
+          },
+          {
+            "name": "O/S Ratio",
+            "key": "wt_outstanding_ratio",
+            "sort": 10
+          },
+          {
+            "name": "Premium",
+            "key": "wt_premium",
+            "sort": 11
+          },
+          {
+            "name": "ITM/OTM",
+            "key": "wt_itm_otm",
+            "sort": 12
+          },
+          {
+            "name": "IV",
+            "key": "wt_implied_volatility",
+            "sort": 13
+          },
+          {
+            "name": "Delta",
+            "key": "wt_delta",
+            "sort": 14
+          },
+          {
+            "name": "Call Price",
+            "key": "wt_put_price",
+            "sort": 15
+          },
+          {
+            "name": "To Call Price",
+            "key": "wt_to_put_price",
+            "sort": 16
+          },
+          {
+            "name": "Eff. Gearing",
+            "key": "wt_effective_leverage",
+            "sort": 17
+          },
+          {
+            "name": "Simple Gearing",
+            "key": "wt_leverage_ratio",
+            "sort": 18
+          },
+          {
+            "name": "Conversion Ratio",
+            "key": "wt_conversion_ratio",
+            "sort": 19
+          },
+          {
+            "name": "BEP",
+            "key": "wt_balance_point",
+            "sort": 20
+          },
+          {
+            "name": "State",
+            "key": "wt_state",
+            "sort": 21
+          },
+          {
+            "name": "Type",
+            "key": "wt_type",
+            "sort": 22
+          }
+        ]
+      }
+    },
+    "/market/indexes": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "indexes": [
+          {
+            "counter_id": "IX/US/.DJI",
+            "name": "DOW",
+            "market": "US"
+          },
+          {
+            "counter_id": "IX/HK/HSI",
+            "name": "HSI",
+            "market": "HK"
+          },
+          {
+            "counter_id": "IX/US/.IXIC",
+            "name": "NASDAQ",
+            "market": "US"
+          },
+          {
+            "counter_id": "IX/HK/HSCEI",
+            "name": "HSCEI",
+            "market": "HK"
+          },
+          {
+            "counter_id": "IX/US/.SPX",
+            "name": "S&P 500",
+            "market": "US"
+          },
+          {
+            "counter_id": "IX/HK/HSTECH",
+            "name": "HSTECH",
+            "market": "HK"
+          },
+          {
+            "counter_id": "IX/HK/HSCCI",
+            "name": "HSCCI",
+            "market": "HK"
+          },
+          {
+            "counter_id": "IX/HK/HKEXT100",
+            "name": "HKEXT100",
+            "market": "HK"
+          },
+          {
+            "counter_id": "IX/SG/STI",
+            "name": "FTSE STI",
+            "market": "SG"
+          },
+          {
+            "counter_id": "IX/SG/FSTRE",
+            "name": "FTSE ST REITs",
+            "market": "SG"
+          },
+          {
+            "counter_id": "IX/SG/FSTC",
+            "name": "FTSE ST China",
+            "market": "SG"
+          },
+          {
+            "counter_id": "IX/SH/000001",
+            "name": "SSE",
+            "market": "CN"
+          },
+          {
+            "counter_id": "IX/SZ/399001",
+            "name": "SZSE",
+            "market": "CN"
+          },
+          {
+            "counter_id": "IX/SZ/399006",
+            "name": "GEM Index",
+            "market": "CN"
+          }
+        ]
+      }
+    },
+    "/v1/announcements": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "announcements": [
+          {
+            "id": "79209",
+            "title": "Temp code 02959 during reverse split, go >>",
+            "description": "",
+            "priority": 0,
+            "show_begin": "1794499200",
+            "show_end": "1795708800",
+            "conditions": "{\"markets\": [\"HK\"], \"positions\": [\"stockdetail\"], \"stock_info\": null, \"counter_ids\": [\"ST/HK/381\"]}",
+            "update_time": "1794530740",
+            "link": "lb://page/stock/detail?id=ST/HK/2959",
+            "user_scope": "{}",
+            "closable": false,
+            "button": "",
+            "rich_desc": ""
+          },
+          {
+            "id": "79243",
+            "title": "Temp code 08561 during reverse split, go >>",
+            "description": "",
+            "priority": 0,
+            "show_begin": "1794758400",
+            "show_end": "1795968000",
+            "conditions": "{\"markets\": [\"HK\"], \"positions\": [\"stockdetail\"], \"stock_info\": null, \"counter_ids\": [\"ST/HK/8297\"]}",
+            "update_time": "1794789940",
+            "link": "lb://page/stock/detail?id=ST/HK/8561",
+            "user_scope": "{}",
+            "closable": false,
+            "button": "",
+            "rich_desc": ""
+          },
+          {
+            "id": "79379",
+            "title": "Temp code 02963 during split, go >>",
+            "description": "",
+            "priority": 0,
+            "show_begin": "1795363200",
+            "show_end": "1796572800",
+            "conditions": "{\"markets\": [\"HK\"], \"positions\": [\"stockdetail\"], \"stock_info\": null, \"counter_ids\": [\"ST/HK/1440\"]}",
+            "update_time": "1795394740",
+            "link": "lb://page/stock/detail?id=ST/HK/2963",
+            "user_scope": "{}",
+            "closable": false,
+            "button": "",
+            "rich_desc": ""
+          },
+          {
+            "id": "79544",
+            "title": "Temp code 08586 during reverse split, go >>",
+            "description": "",
+            "priority": 0,
+            "show_begin": "1795536000",
+            "show_end": "1796745600",
+            "conditions": "{\"markets\": [\"HK\"], \"positions\": [\"stockdetail\"], \"stock_info\": null, \"counter_ids\": [\"ST/HK/8401\"]}",
+            "update_time": "1795567541",
+            "link": "lb://page/stock/detail?id=ST/HK/8586",
+            "user_scope": "{}",
+            "closable": false,
+            "button": "",
+            "rich_desc": ""
+          }
+        ]
+      }
+    },
+    "/v1/quote/change/configs": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "change_categories": [
+          {
+            "id": 1,
+            "name": "Price alerts",
+            "alert_types": [
+              {
+                "id": 1,
+                "name": "Surge",
+                "enabled": true
+              },
+              {
+                "id": 2,
+                "name": "Plunge",
+                "enabled": true
+              },
+              {
+                "id": 3,
+                "name": "Rebound from low",
+                "enabled": true
+              },
+              {
+                "id": 4,
+                "name": "Pullback from high",
+                "enabled": true
+              },
+              {
+                "id": 7,
+                "name": "52-week high",
+                "enabled": true
+              },
+              {
+                "id": 8,
+                "name": "52-week low",
+                "enabled": true
+              },
+              {
+                "id": 9,
+                "name": "60-day high",
+                "enabled": true
+              },
+              {
+                "id": 10,
+                "name": "60-day low",
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "id": 2,
+            "name": " Volume alerts",
+            "alert_types": [
+              {
+                "id": 5,
+                "name": "Large buy",
+                "enabled": true
+              },
+              {
+                "id": 6,
+                "name": "Large sell",
+                "enabled": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "/v2/portfolio/asset/distribution": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "currency": "",
+        "last_update_at": "1795608276",
+        "earnings_amount": "",
+        "earnings_rate": "",
+        "pie_chart": [
+          {
+            "name": "Cash",
+            "amount": "12336938.508504141",
+            "color": "#37CBB2",
+            "pre": "100.00",
+            "type": "CASHBALANCE"
+          }
+        ],
+        "currency_chart": [
+          {
+            "name": "USD",
+            "amount": "6105625.817706061",
+            "color": "#4781FF",
+            "pre": "49.49",
+            "type": "USD"
+          },
+          {
+            "name": "SGD",
+            "amount": "5359092.891408634",
+            "color": "#28C2ED",
+            "pre": "43.44",
+            "type": "SGD"
+          },
+          {
+            "name": "HKD",
+            "amount": "872219.799389446",
+            "color": "#FC6EBC",
+            "pre": "7.07",
+            "type": "HKD"
+          }
+        ]
+      }
+    },
+    "/v2/app/risk/account_finance/query": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "main_currency": "HKD",
+        "total_asset": "14144300",
+        "total_finance_amount": "3200000.00",
+        "used_finance_amount": "0",
+        "credit_coefficient": "3",
+        "allow_adjust": true,
+        "is_wait_review": false,
+        "max_credit_amount": "10000000",
+        "used_finance_list": [],
+        "is_blocked": false,
+        "credit_amount": "",
+        "relevant_accounts_total_amount": "",
+        "relevant_accounts_total_amount_latest": ""
+      }
+    },
+    "/v1/quote/device/online": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "timestamp": "1795606461524",
+        "evict_other": false
+      }
+    },
+    "/member/trade/auth": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "token": {
+          "token": "test-token",
+          "refresh_token": "test-token",
+          "refresh_token_expires": "test-token"
+        },
+        "need_two_factors": false,
+        "tfa_guide": false,
+        "need_totp_two_factors": false,
+        "need_device_totp_two_factors": false
+      }
+    },
+    "/featureflags": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "flags": {
+          "condition_24hours": false,
+          "desktop_gpui_hotkey": true,
+          "gpui_backtest": true,
+          "gpui_desktop_ai": true,
+          "hk_short_selling": true,
+          "lbhk_signal_gray": false,
+          "option_porforlio": true,
+          "options_overnight": false,
+          "options_overnight_app": true,
+          "overnight_hours": true,
+          "social_im": false,
+          "take_profit_stop_loss": true,
+          "time_order": true,
+          "trade_plan": true
+        }
+      }
+    },
+    "/v1/account/setting": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "setting": {
+          "currency_preference": "HKD",
+          "p_trade_auth": "NO",
+          "trade_2fa_device_totp_auth": "test-otp",
+          "trade_2fa_totp_auth": "test-otp",
+          "trade_expires_in": "1800",
+          "two_factors_check": "close"
+        },
+        "setting_updated_at": "1795506803"
+      }
+    },
+    "/v2/message/get_msg_overview": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "list": [
+          {
+            "group_id": 16,
+            "group_icon": "https://pub.lbctrl.com/message_group/icons/pJop4HQ3kBcuZ7jajyexJQKoLpckyxWr.png",
+            "group_icon_dark": "https://pub.lbctrl.com/message_group/icons/WWXQq5iYLCDTkRVXwqUDdgKUP7wtDc6K.png",
+            "group_name": "My news",
+            "unread": 810,
+            "push_channel_enable": true,
+            "is_config": 0,
+            "msg": {
+              "title": "Market Focus Spotlight",
+              "send_time": "1795603415550",
+              "body": "Tonight, the final major inflation report before the Federal Reserve's December decision is released!"
+            },
+            "badge": 1,
+            "has_unread": true
+          },
+          {
+            "group_id": 34,
+            "group_icon": "https://assets.lbctrl.com/uploads/84996b55-683e-49bc-8424-d257e02ea996/views_light.jpeg",
+            "group_icon_dark": "https://assets.lbctrl.com/uploads/f4affd9a-75ce-4842-a1bb-5d01e6ab04c6/views_dark.jpeg",
+            "group_name": "Dolphin views",
+            "unread": 122,
+            "push_channel_enable": true,
+            "is_config": 0,
+            "msg": {
+              "title": "亚洲芯片股集体重挫；阿里拟发离岸债补充AI弹药",
+              "send_time": "1795595893325",
+              "body": "今日重要消息回顾｜海豚研究"
+            },
+            "badge": 1,
+            "has_unread": true
+          },
+          {
+            "group_id": 10,
+            "group_icon": "https://pub.lbkrs.com/static/offline/202502/EEGX3hDF7HKz6WMn/message_icon_shares_light.png",
+            "group_icon_dark": "https://pub.lbkrs.com/static/offline/202502/R29cwutyJndaULgW/message_icon_shares_black.png",
+            "group_name": "Market movers",
+            "unread": 394,
+            "push_channel_enable": true,
+            "is_config": 0,
+            "msg": {
+              "title": "异动直击",
+              "send_time": "1795571132515",
+              "body": "壁仞科技（6082.HK）跌约 14%，点击查看。"
+            },
+            "badge": 1,
+            "has_unread": true
+          },
+          {
+            "group_id": 17,
+            "group_icon": "https://pub.lbctrl.com/message_group/icons/Jy4g3MvaLo3CMPpYFkCqxVDT3e6dn6bG.png",
+            "group_icon_dark": "https://pub.lbctrl.com/message_group/icons/iNgrWUvQ4jzDuPm4ZYjt3gfnDDx3oZYC.png",
+            "group_name": "Spotlight",
+            "unread": 469,
+            "push_channel_enable": true,
+            "is_config": 0,
+            "msg": {
+              "title": "直播通知",
+              "send_time": "1795520555966",
+              "body": "【直播中】小米集团 2026 年第三季度业绩电话会正在进行！ 手机、汽车、AI 三大业务表现如何？四季度业绩指引又将释放哪些信号？一起来听听小米高管怎么说！"
+            },
+            "badge": 1,
+            "has_unread": true
+          },
+          {
+            "group_id": 11,
+            "group_icon": "https://pub.lbctrl.com/message_group/icons/YitZyG5CSzgpXSSUF75HnPGkhsLQoqBM.png",
+            "group_icon_dark": "https://pub.lbctrl.com/message_group/icons/8rW3mMjZfnAUdjryo69hXY6n7cdrDhMx.png",
+            "group_name": "IPO news",
+            "unread": 38,
+            "push_channel_enable": true,
+            "is_config": 0,
+            "msg": {
+              "title": "港股IPO｜暗盘提醒",
+              "send_time": "1795421120331",
+              "body": "今日 16:15 暗盘交易即将开启。焦点新股：先通医药-B（9941.HK），点击立即查看"
+            },
+            "badge": 1,
+            "has_unread": true
+          },
+          {
+            "group_id": 7,
+            "group_icon": "https://pub.lbctrl.com/message_group/icons/5NtFVYQB3cXap6HvNN7mgowa1jaqeAep.png",
+            "group_icon_dark": "https://pub.lbctrl.com/message_group/icons/bXtBjDug2zDebJmHE3H3PkuRLMVXsunH.png",
+            "group_name": "Activity related",
+            "unread": 71,
+            "push_channel_enable": true,
+            "is_config": 0,
+            "msg": {
+              "title": "黑金代码杯珍藏礼盒火热兑换中",
+              "send_time": "1795091029215",
+              "body": "一次集齐 MAG7 股票代码与限量 LEO 图案，纯黑杯身配金色 3D 立体涂装，现降至 220,000 任务币，库存有限，点击速抢"
+            },
+            "badge": 1,
+            "has_unread": true
+          }
+        ]
+      }
+    },
+    "/newmarket/show_industry": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "lists": [
+          {
+            "lists": [
+              {
+                "counter_id": "BK/SH/IN40183",
+                "name": "Brewers",
+                "chg": "0.0254",
+                "leading_counter_id": "ST/SZ/001338",
+                "leading_name": "SUPERTIME",
+                "leading_last_done": "7.97",
+                "leading_chg": "0.0556",
+                "rise_num": 6,
+                "fall_num": 2,
+                "flat_num": 0,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40174",
+                "name": "Drug Retail",
+                "chg": "0.0194",
+                "leading_counter_id": "ST/SZ/002727",
+                "leading_name": "YIXINTANG",
+                "leading_last_done": "13.60",
+                "leading_chg": "0.0592",
+                "rise_num": 5,
+                "fall_num": 4,
+                "flat_num": 0,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40281",
+                "name": "Home Improvement Retail",
+                "chg": "0.0168",
+                "leading_counter_id": "ST/SZ/002818",
+                "leading_name": "FSM",
+                "leading_last_done": "10.91",
+                "leading_chg": "0.0168",
+                "rise_num": 1,
+                "fall_num": 0,
+                "flat_num": 0,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40265",
+                "name": "Education Services",
+                "chg": "0.0147",
+                "leading_counter_id": "ST/SZ/300338",
+                "leading_name": "Kaiyuan EDU",
+                "leading_last_done": "2.16",
+                "leading_chg": "0.1020",
+                "rise_num": 4,
+                "fall_num": 5,
+                "flat_num": 0,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40270",
+                "name": "Broadline Retail",
+                "chg": "0.0098",
+                "leading_counter_id": "ST/SH/600280",
+                "leading_name": "ZYSC",
+                "leading_last_done": "2.82",
+                "leading_chg": "0.1016",
+                "rise_num": 21,
+                "fall_num": 17,
+                "flat_num": 1,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40161",
+                "name": "Distillers and Vintners",
+                "chg": "0.0089",
+                "leading_counter_id": "ST/SH/600809",
+                "leading_name": "SHANXI FEN WINE",
+                "leading_last_done": "133.00",
+                "leading_chg": "0.0374",
+                "rise_num": 6,
+                "fall_num": 23,
+                "flat_num": 2,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40266",
+                "name": "Hotels, Resorts and Cruise Lines",
+                "chg": "0.0065",
+                "leading_counter_id": "ST/SH/603199",
+                "leading_name": "JHT",
+                "leading_last_done": "34.79",
+                "leading_chg": "0.0275",
+                "rise_num": 14,
+                "fall_num": 10,
+                "flat_num": 2,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40278",
+                "name": "Oil and Gas Exploration and Production",
+                "chg": "0.0063",
+                "leading_counter_id": "ST/SH/600938",
+                "leading_name": "CNOOC",
+                "leading_last_done": "29.87",
+                "leading_chg": "0.0071",
+                "rise_num": 1,
+                "fall_num": 3,
+                "flat_num": 0,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40201",
+                "name": "Leisure Facilities",
+                "chg": "0.0060",
+                "leading_counter_id": "ST/SZ/002159",
+                "leading_name": "Sante",
+                "leading_last_done": "12.22",
+                "leading_chg": "0.0252",
+                "rise_num": 3,
+                "fall_num": 1,
+                "flat_num": 0,
+                "stocks": []
+              },
+              {
+                "counter_id": "BK/SH/IN40223",
+                "name": "Other Specialty Retail",
+                "chg": "0.0051",
+                "leading_counter_id": "ST/SH/605136",
+                "leading_name": "Lily & Beauty",
+                "leading_last_done": "7.85",
+                "leading_chg": "0.0994",
+                "rise_num": 3,
+                "fall_num": 5,
+                "flat_num": 1,
+                "stocks": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "/v7/watchlist/groups/all": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "all": [
+          {
+            "id": "-1",
+            "name": "all",
+            "kind": 1,
+            "hash_uuid": "test-account-id",
+            "hidden": false,
+            "show_name": "All Symbols",
+            "counter_ids": [],
+            "relevant_info": [],
+            "index": "1",
+            "initialized": false
+          },
+          {
+            "id": "-6",
+            "name": "holdings",
+            "kind": 1,
+            "hash_uuid": "test-account-id",
+            "hidden": false,
+            "show_name": "Holdings",
+            "counter_ids": [],
+            "relevant_info": [],
+            "index": "2",
+            "initialized": false
+          }
+        ],
+        "max": 0,
+        "allstocks": [],
+        "timestamp": "1795607296",
+        "tied_stocks": [],
+        "stock_notes": {}
+      }
+    },
+    "/v8/watchlist/groups/holdings": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "holdings": []
+      }
+    },
+    "/v1/socket/otp": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "otp": "test-otp",
+        "member_id": "test-account-id"
+      }
+    },
+    "/v1/member/setting": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "setting_updated_at": "1785246505",
+        "settings": {
+          "asset_us_option_extend_price": "NO",
+          "asset_us_overnightprice": "NO",
+          "asset_us_prepostprice": "YES",
+          "auto_exchange": "NO",
+          "change_unit_notice": "YES",
+          "close_position_conflict_notice": "YES",
+          "commission_card": "NO",
+          "cost_includes_expenses": "NO",
+          "cost_type": "2",
+          "currency_preference": "USD",
+          "delegated_orders_panel": "YES",
+          "desktop_config": "",
+          "desktop_layout": "",
+          "desktop_layout_auto": "",
+          "device_max_nums": "3",
+          "earnings_m": "YES",
+          "exright_m": "YES",
+          "extend_session_price_priority": "NO",
+          "financing_double_check": "YES",
+          "header_data": "general:lpr,appl,camt,bal,ytd,to,cap,in|fund:nav,appl,1w,1m,ytd,1y,fa|options:lpr,appl,chg,amt,oi,iv,ed",
+          "hide_empty_group": "NO",
+          "hold_column_order": "",
+          "hold_option_order": "",
+          "lang": "auto",
+          "lb_currency_preference": "HKD",
+          "list_interaction": "optional|YES",
+          "live_m": "YES",
+          "login_notice_email": "test@example.invalid",
+          "login_notice_sms": "NO",
+          "market_order_reminder": "YES",
+          "message_prompt": "live,action,financial,news",
+          "mini_chart_priority": "NO",
+          "options_tab_layout": "T",
+          "options_tab_sort": "lastdone:1,bid:1,ask:1,increase_percent:1,increase:1,amount:1,balance:1,open_interest:1,implied_volatility:1,premium:1,delta:1,gamma:1,vega:1,theta:1,rho:1,high:1,low:1,open:1",
+          "p_trade_auth": "YES",
+          "position_marker": "NO|tag",
+          "quote_tab_order": "1",
+          "recommend": "NO",
+          "repeat_order_risk": "YES",
+          "show_delisted_holdings": "YES",
+          "show_zero_hold": "YES",
+          "stock_color_preference": "green_up",
+          "stock_style": "auto",
+          "subscribe_order_stock": "YES",
+          "symbol_change_m": "YES",
+          "symbol_delist_m": "YES",
+          "theme_preference": "light",
+          "time_zone": "Asia/Shanghai",
+          "token_expire": "test-token",
+          "token_expire_unit": "test-token",
+          "trade_double_check": "YES",
+          "trade_expires_in": "7200",
+          "trade_limit_notice": "YES",
+          "trade_sound_on": "YES",
+          "two_factors_check": "close",
+          "wch_market_order": "US",
+          "wch_market_order_on": "YES",
+          "wch_module_order": "US:idx,rdn,pcg,ocg,lht,etf,mrk,ihm,cpt,ise,olt|HK:idx,rdn,pcg,lht,nsk,mrk,ah,ihm,cpt,ise|CN:idx,rdn,pcg,lht,mrk,ah,ihm,ise|SG:idx,rdn,pcg,lht,mrk,ihm,ise",
+          "wch_options_clear": "monday",
+          "wch_order": "US|HK,CN,SG",
+          "wch_order_on": "YES"
+        },
+        "dynamic_settings": {}
+      }
+    },
+    "/v1/quote/flow/detail": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "timestamp": "1795554000",
+        "inflow": {
+          "large": "21210.05",
+          "medium": "38196.93",
+          "small": "64575.06",
+          "total_balance": "123982.03"
+        },
+        "outflow": {
+          "large": "20225.80",
+          "medium": "42151.98",
+          "small": "84519.28",
+          "total_balance": "146897.06"
+        },
+        "next_pull_interval": "60"
+      }
+    },
+    "/v1/quote/flow/kline": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "flowklines": [
+          {
+            "inflow": "-27904.89",
+            "timestamp": "1793160000",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-40051.84",
+            "timestamp": "1793246400",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-42753.53",
+            "timestamp": "1793332800",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-50930.27",
+            "timestamp": "1793595600",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-8294.34",
+            "timestamp": "1793682000",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-27429.99",
+            "timestamp": "1793768400",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-29664.79",
+            "timestamp": "1793854800",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-24182.41",
+            "timestamp": "1793941200",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-34174.96",
+            "timestamp": "1794200400",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-33237.90",
+            "timestamp": "1794286800",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-26440.48",
+            "timestamp": "1794373200",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-13118.70",
+            "timestamp": "1794459600",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-28238.93",
+            "timestamp": "1794546000",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-29215.41",
+            "timestamp": "1794805200",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-40583.04",
+            "timestamp": "1794891600",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-16791.45",
+            "timestamp": "1794978000",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-28465.07",
+            "timestamp": "1795064400",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "3451.00",
+            "timestamp": "1795150800",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-17874.22",
+            "timestamp": "1795410000",
+            "close": "",
+            "prev_close": ""
+          },
+          {
+            "inflow": "-22915.02",
+            "timestamp": "1795496400",
+            "close": "",
+            "prev_close": ""
+          }
+        ]
+      }
+    },
+    "/v1/stock/pinned_board": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "activities": [],
+        "total_rows": 0
+      }
+    },
+    "/v2/websocket/otp": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "otp": "test-otp",
+        "member_id": "test-account-id"
+      }
+    },
+    "/v1/quote/change/list": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "changes": [
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317081304",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795553390",
+            "emotion": 2,
+            "change_values": [
+              "3.62K shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317080895",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795553306",
+            "emotion": 2,
+            "change_values": [
+              "723 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317080633",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795553243",
+            "emotion": 2,
+            "change_values": [
+              "790 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317080182",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795553142",
+            "emotion": 2,
+            "change_values": [
+              "748 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317079788",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795553050",
+            "emotion": 2,
+            "change_values": [
+              "1.00K shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317079560",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552986",
+            "emotion": 1,
+            "change_values": [
+              "713 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317079529",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795552976",
+            "emotion": 2,
+            "change_values": [
+              "990 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317079324",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552920",
+            "emotion": 1,
+            "change_values": [
+              "1.46K shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317079012",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795552850",
+            "emotion": 2,
+            "change_values": [
+              "699 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317078814",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552796",
+            "emotion": 1,
+            "change_values": [
+              "1.84K shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317078662",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795552761",
+            "emotion": 2,
+            "change_values": [
+              "746 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317078422",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552690",
+            "emotion": 1,
+            "change_values": [
+              "720 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317078147",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552617",
+            "emotion": 1,
+            "change_values": [
+              "1.00K shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317077791",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795552519",
+            "emotion": 2,
+            "change_values": [
+              "800 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317077658",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552481",
+            "emotion": 1,
+            "change_values": [
+              "680 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317077423",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795552416",
+            "emotion": 2,
+            "change_values": [
+              "1.73K shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317077343",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552389",
+            "emotion": 1,
+            "change_values": [
+              "12.84K shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317076975",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552273",
+            "emotion": 1,
+            "change_values": [
+              "903 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317076834",
+            "alert_type": 6,
+            "alert_name": "Large sell",
+            "alert_time": "1795552229",
+            "emotion": 2,
+            "change_values": [
+              "800 shares"
+            ]
+          },
+          {
+            "counter_id": "ST/US/AAPL",
+            "name": "Apple",
+            "id": "317076197",
+            "alert_type": 5,
+            "alert_name": "Large buy",
+            "alert_time": "1795552074",
+            "emotion": 1,
+            "change_values": [
+              "708 shares"
+            ]
+          }
+        ],
+        "all_off": false
+      }
+    },
+    "/v1/attached_order/template": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "templates": [
+          {
+            "template_id": "45731",
+            "created_at": "1795601055",
+            "updated_at": "1795601055",
+            "rank": 1,
+            "is_default": 1,
+            "attached_order_type": 3,
+            "activate_order_type": "LIT",
+            "profit_taker_trigger_percent": "10",
+            "stop_loss_trigger_percent": "10",
+            "profit_taker_depth_level": 0,
+            "stop_loss_depth_level": 0
+          }
+        ]
+      }
+    },
+    "/newmarket/aggregate/logo": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "lists": [
+          {
+            "title": "NASDAQ",
+            "sub_title": "",
+            "logo": "https://assets.lbctrl.com/uploads/agg_logo/market/0ce3564f-0659-410a-9716-75b64b79ef28/market_us.png",
+            "guide": "",
+            "key": "exchange",
+            "variable_guide": ""
+          },
+          {
+            "title": "Nasdaq Basic",
+            "sub_title": "",
+            "logo": "https://assets.lbctrl.com/uploads/agg_logo/quote_level/18bd9025-50cc-4f47-99c1-c8d1ac81fc42/lv1.png",
+            "guide": "https://longbridge.activity.wbrks.com/spa/my-market?is_new_market=true&market=ALL",
+            "key": "quote_level",
+            "variable_guide": ""
+          },
+          {
+            "title": "Supports overnight",
+            "sub_title": "",
+            "logo": "https://assets.lbctrl.com/uploads/agg_logo/overnight/48dbb0cd-a40c-414a-95b7-d243575e3ed8/overnight.png",
+            "guide": "https://support.longbridgehk.com/topics/marketdata/Overnight20230922",
+            "key": "overnight",
+            "variable_guide": ""
+          },
+          {
+            "title": "Supports fractional trading",
+            "sub_title": "",
+            "logo": "https://assets.lbctrl.com/uploads/agg_logo/fractional/e1edf2e8-34e5-492f-88c7-160b80547be8/20240830-112536.png",
+            "guide": "https://support.longbridgehk.com/topics/us-trade/fractional_shares",
+            "key": "fractional_shares",
+            "variable_guide": ""
+          },
+          {
+            "title": "Supports financing",
+            "sub_title": "",
+            "logo": "https://assets.lbctrl.com/uploads/agg_logo/finance/0e52b6b8-d2f8-4810-9a45-9282b162a804/financeable.png",
+            "guide": "https://longbridge.activity.wbrks.com/spa/margin-info?id=ST/US/AAPL",
+            "key": "financing",
+            "variable_guide": "https://{web_activity_host}/spa/margin-info?id=ST/US/AAPL"
+          },
+          {
+            "title": "Supports shorting",
+            "sub_title": "",
+            "logo": "https://assets.lbctrl.com/uploads/agg_logo/finance/7f61759f-1e52-4613-a010-3c03672290de/loanable.png",
+            "guide": "https://longbridge.activity.wbrks.com/spa/margin-info?id=ST/US/AAPL",
+            "key": "shorting",
+            "variable_guide": "https://{web_activity_host}/spa/margin-info?id=ST/US/AAPL"
+          }
+        ]
+      }
+    },
+    "/v1/indicator/get_user_indicator": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "user_indicators": [
+          {
+            "id": "579",
+            "type_key": "main",
+            "key": "布林带 BOLL",
+            "name": "布林带 BOLL",
+            "introduction": "",
+            "usage": "",
+            "script": "@title {\n    \"en\" = \"BOLL\",\n    \"zh-CN\" = \"布林线指标\",\n    \"zh-HK\" = \"布林線指標\"\n}\nmeta {\n    title = @title,\n    overlay = false\n}\n\n@title_sd {\n    \"en\" = \"Calculation cycle\",\n    \"zh-CN\" = \"计算周期\",\n    \"zh-HK\" = \"計算週期\"\n}\n@title_width {\n    \"en\" = \"Stock chara. param.\",\n    \"zh-CN\" = \"股票特性参数\",\n    \"zh-HK\" = \"股票特性參數\"\n}\nparam {\n    @meta(title = @title_sd, range = 5..100)\n    SD = 20,\n\n    @meta(title = @title_width, range = 1..10)\n    WIDTH = 2\n}\n\nuse quote, ta;\nlet dis = stdp(close, SD);\nlet mid = ma(close, SD);\nlet upper = mid + dis * WIDTH;\nlet lower = mid - dis * WIDTH;\nplot(mid, title:\"MID\", color:#blue);\nplot(upper, title:\"UPPER\", color:#red);\nplot(lower, title:\"LOWER\", color:#green);\n"
+          }
+        ]
+      }
+    },
+    "/v1/babbage/compliance": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "records": []
+      }
+    },
+    "/social/profile": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "opened": true,
+        "profile": {
+          "id": "test-account-id",
+          "avatar": "https://example.invalid/avatar.png",
+          "nickname": "test-user",
+          "status": 1,
+          "description": "",
+          "following_count": 0,
+          "followers_count": 0,
+          "member_id": "test-account-id",
+          "scopes": {
+            "followed": false,
+            "following": false,
+            "self": true,
+            "blocked": false,
+            "special_following": false,
+            "be_blocked": false,
+            "trade_following": false
+          },
+          "activities_count": 0,
+          "invite_code": "UI3E5USW",
+          "cert_scopes": {
+            "official": false,
+            "cert_Info": null,
+            "security_live_info": null
+          },
+          "cover": "https://pub.lbkrs.com/files/202602/4HwGYN2CRcR7sanR/home_page_default.png",
+          "bookmarks_count": 0,
+          "certification": false,
+          "wear_badges": [],
+          "badges_count": 0,
+          "chatgpt_status": 0,
+          "hold_report_status": 0,
+          "stockholder_badges": [],
+          "bookmarked_count": 0,
+          "liked_count": 0,
+          "views_count": 2,
+          "active_speaker_badges": [],
+          "user_region": "CN",
+          "trade_record_authorized": false
+        },
+        "profile_state": {
+          "guide_pop_up": 0,
+          "sign_creator_industry": "",
+          "sign_account_type": "",
+          "sign_industry": "",
+          "sign_company": "",
+          "sign_job_cert_name": "",
+          "sign_edu_school": "",
+          "sign_edu_cert_name": "",
+          "sign_creator_account_cert_name": "",
+          "disable_trends_drawer": 2,
+          "news_featured_user": false,
+          "can_nick_modified": true
+        },
+        "talent": null,
+        "tabs": {
+          "Course": false,
+          "Live": false,
+          "Purchased": false
+        },
+        "title": {
+          "holding": {
+            "label": "",
+            "rank": "0",
+            "hide_setting": true,
+            "exist": false,
+            "displayable": false
+          },
+          "profit": {
+            "label": "",
+            "rank": "0",
+            "profit": "0",
+            "hide_setting": true,
+            "exist": false,
+            "displayable": false
+          },
+          "cert_Info": null,
+          "invest_style": {
+            "invest_style_grid": 0,
+            "invest_style_description": "",
+            "invest_style_name": "",
+            "invest_scale_name": "",
+            "invest_style_text": "",
+            "invest_scale_text": "",
+            "show_invest_style": 0
+          },
+          "account": {
+            "account_name": "",
+            "can_switch": false
+          }
+        },
+        "tabs_v2": [],
+        "member_signs": [
+          {
+            "id": "0",
+            "status": 0,
+            "form": "",
+            "reject_reason": "",
+            "kind": 0,
+            "last_contact_at": "0",
+            "cooperation_intention": ""
+          },
+          {
+            "id": "0",
+            "status": 0,
+            "form": "",
+            "reject_reason": "",
+            "kind": 0,
+            "last_contact_at": "0",
+            "cooperation_intention": ""
+          },
+          {
+            "id": "0",
+            "status": 0,
+            "form": "",
+            "reject_reason": "",
+            "kind": 0,
+            "last_contact_at": "0",
+            "cooperation_intention": ""
+          }
+        ],
+        "ip_region": "CN",
+        "is_updated_info": false,
+        "profile_settings": {
+          "show_focus_stock": 2,
+          "show_focus_sharelist": 2,
+          "dialect_language": ""
+        },
+        "user_region": "CN"
+      }
+    },
+    "/v2/quote/guide_info": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "guide_info": {
+          "5": {
+            "guide": {
+              "guide_id": "250"
+            },
+            "detail": []
+          }
+        }
+      }
+    },
+    "/stock/activity/stock_financial_report_date": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "list": [
+          {
+            "id": "1410083",
+            "date": "20270128",
+            "date_type": "Post",
+            "act_title": "Earning Release",
+            "act_desc": "FY2027 Q1 Earning Release",
+            "security": null,
+            "action": "ReportDate",
+            "date_str": "2027.01.28 (EST)",
+            "date_zone": "(EST)",
+            "quote": null,
+            "timestamp": "0",
+            "chart_uid": "",
+            "data_kv": [
+              {
+                "key": "",
+                "value": "2.9117 USD",
+                "type": "estimate_eps",
+                "value_raw": ""
+              },
+              {
+                "key": "",
+                "value": "156.43B USD",
+                "type": "estimate_revenue",
+                "value_raw": ""
+              }
+            ],
+            "icon": "https://assets.lbkrs.com/ticker/ST/US/AAPL.png",
+            "url": "",
+            "region": "",
+            "star": 0,
+            "currency": "",
+            "live": null,
+            "act_type": "Earning Release",
+            "ext": {
+              "financial_report": {
+                "fiscal_year": "2027",
+                "market_time": "after",
+                "period": "1",
+                "period_type": "qf"
+              },
+              "local_date": "2027-01-28"
+            }
+          }
+        ],
+        "total": "0"
+      }
+    },
+    "/v1/quote/option/volume_stats": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "c": "388320",
+        "p": "410458"
+      }
+    },
+    "/market/concept_stocks": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "concept_id": "23040",
+        "total_count": 9,
+        "market": "SH",
+        "category": 3,
+        "items": [
+          {
+            "stock": {
+              "counter_id": "ST/SH/605136",
+              "trade_status": 108,
+              "last_done": "7.85",
+              "prev_close": "7.14",
+              "inflow": "-11548836",
+              "balance": "66477954",
+              "amount": "86945",
+              "total_shares": "400458500",
+              "circulating_shares": "400458500",
+              "tags": [
+                "Top gainers"
+              ],
+              "name": "Lily & Beauty",
+              "market": "CN",
+              "intro": "",
+              "chg": "0.0994",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          },
+          {
+            "stock": {
+              "counter_id": "ST/SH/600655",
+              "trade_status": 108,
+              "last_done": "4.45",
+              "prev_close": "4.38",
+              "inflow": "11038636",
+              "balance": "54611421",
+              "amount": "123187",
+              "total_shares": "3891208383",
+              "circulating_shares": "3889846273",
+              "tags": [
+                "Top Mkt Cap"
+              ],
+              "name": "YYTM",
+              "market": "CN",
+              "intro": "",
+              "chg": "0.0160",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          },
+          {
+            "stock": {
+              "counter_id": "ST/SH/601888",
+              "trade_status": 108,
+              "last_done": "49.87",
+              "prev_close": "49.59",
+              "inflow": "85005127",
+              "balance": "837118848",
+              "amount": "167221",
+              "total_shares": "2077796644",
+              "circulating_shares": "1952475544",
+              "tags": [
+                "Most active stocks",
+                "Top Mkt Cap"
+              ],
+              "name": "CTG DUTY-FREE",
+              "market": "CN",
+              "intro": "",
+              "chg": "0.0056",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          },
+          {
+            "stock": {
+              "counter_id": "ST/SH/603214",
+              "trade_status": 108,
+              "last_done": "11.09",
+              "prev_close": "11.25",
+              "inflow": "107876",
+              "balance": "34568350",
+              "amount": "30418",
+              "total_shares": "138540036",
+              "circulating_shares": "138540036",
+              "tags": [],
+              "name": "Aiyingshi",
+              "market": "CN",
+              "intro": "",
+              "chg": "-0.0142",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          },
+          {
+            "stock": {
+              "counter_id": "ST/SZ/300622",
+              "trade_status": 108,
+              "last_done": "15.19",
+              "prev_close": "15.48",
+              "inflow": "15643495",
+              "balance": "191978233",
+              "amount": "123342",
+              "total_shares": "318996060",
+              "circulating_shares": "318996060",
+              "tags": [
+                "Most active stocks"
+              ],
+              "name": "DOCTOR",
+              "market": "CN",
+              "intro": "",
+              "chg": "-0.0187",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          },
+          {
+            "stock": {
+              "counter_id": "ST/SZ/002780",
+              "trade_status": 108,
+              "last_done": "11.17",
+              "prev_close": "11.57",
+              "inflow": "-1225226",
+              "balance": "56875382",
+              "amount": "49265",
+              "total_shares": "165361713",
+              "circulating_shares": "157587486",
+              "tags": [],
+              "name": "SANFO OUTDOOR",
+              "market": "CN",
+              "intro": "",
+              "chg": "-0.0346",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          },
+          {
+            "stock": {
+              "counter_id": "ST/SH/603900",
+              "trade_status": 108,
+              "last_done": "4.55",
+              "prev_close": "4.72",
+              "inflow": "1613754",
+              "balance": "52592218",
+              "amount": "110480",
+              "total_shares": "342903840",
+              "circulating_shares": "342723840",
+              "tags": [],
+              "name": "Leysen",
+              "market": "CN",
+              "intro": "",
+              "chg": "-0.0360",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          },
+          {
+            "stock": {
+              "counter_id": "ST/SZ/300736",
+              "trade_status": 108,
+              "last_done": "22.75",
+              "prev_close": "24.06",
+              "inflow": "-2907963",
+              "balance": "54428117",
+              "amount": "23160",
+              "total_shares": "127934324",
+              "circulating_shares": "127934324",
+              "tags": [],
+              "name": "BYBON",
+              "market": "CN",
+              "intro": "",
+              "chg": "-0.0544",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          },
+          {
+            "stock": {
+              "counter_id": "ST/SH/600185",
+              "trade_status": 1004,
+              "last_done": "4.28",
+              "prev_close": "4.28",
+              "inflow": "0",
+              "balance": "0",
+              "amount": "0",
+              "total_shares": "1885005795",
+              "circulating_shares": "1885005795",
+              "tags": [],
+              "name": "ZHUHAI ZHUMIAN GROUP",
+              "market": "CN",
+              "intro": "",
+              "chg": "0.0000",
+              "code": "",
+              "delay": false
+            },
+            "news": null
+          }
+        ],
+        "addition_tabs": [
+          {
+            "key": 0,
+            "text": "Stocks",
+            "activated": true,
+            "pageable": true
+          }
+        ],
+        "filter_tags": [
+          {
+            "key": 3,
+            "text": "Constituents",
+            "activated": true,
+            "pageable": true
+          },
+          {
+            "key": 1,
+            "text": "Leaders",
+            "activated": false,
+            "pageable": false
+          }
+        ]
+      }
+    },
+    "/v1/indicator/get_config": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "time": "0",
+        "params": {
+          "10": {},
+          "10001": {},
+          "10002": {},
+          "10003": {},
+          "10004": {},
+          "11": {},
+          "12": {},
+          "13": {},
+          "14": {},
+          "15": {},
+          "16": {},
+          "17": {},
+          "170": {},
+          "18": {},
+          "19": {},
+          "2": {},
+          "20": {},
+          "204": {},
+          "21": {},
+          "22": {},
+          "23": {},
+          "24": {},
+          "25": {},
+          "3": {},
+          "30": {},
+          "31": {},
+          "32": {},
+          "33": {},
+          "34": {},
+          "35": {},
+          "36": {},
+          "38": {},
+          "4": {},
+          "40": {},
+          "41": {},
+          "42": {},
+          "44": {},
+          "45": {},
+          "46": {},
+          "47": {},
+          "48": {},
+          "49": {},
+          "5": {},
+          "50": {},
+          "51": {},
+          "52": {},
+          "53": {},
+          "54": {},
+          "55": {},
+          "6": {},
+          "7": {},
+          "8": {},
+          "9": {},
+          "LBChartsSelectedKey_Main": {
+            "user_data": {
+              "configs": {
+                "selected_id": [
+                  "2",
+                  "14",
+                  "9",
+                  "4",
+                  "20"
+                ],
+                "unselected_id": []
+              }
+            }
+          },
+          "LBChartsSelectedKey_Sub": {
+            "user_data": {
+              "configs": {
+                "selected_id": [
+                  "24",
+                  "15",
+                  "19",
+                  "3",
+                  "5",
+                  "10"
+                ],
+                "unselected_id": []
+              }
+            }
+          },
+          "LBChartsSelectedKey_Time_Sub": {}
+        }
+      }
+    },
+    "/v5/portfolio/cash_info": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "cash_balance": [
+          {
+            "currency": "USD",
+            "balance": "1000000.00",
+            "withdraw_cash": "1000000.00",
+            "frozen_buy_cash": "0.00",
+            "debit_interest": "",
+            "outstanding": "0.00",
+            "external_amount": "0",
+            "opening_balance_today": "",
+            "credit_interest": "",
+            "pending_deposit": "",
+            "withdraw_cash_ex_mmf": "1000000.00",
+            "total_amount": "1000000.00",
+            "margin_amount": "0.00",
+            "interest_amount": "0",
+            "settled_cash": "1000000.00",
+            "dividends_in_transit": "0.00",
+            "short_occupied": "0.00",
+            "financing_interest": "0.00",
+            "security_lending_interest": "0.00",
+            "portfolio_management_fee": "0.00",
+            "va_custody_fee": "0.00",
+            "total_amount_ex_mmf": "1000000.00",
+            "settled_cash_ex_mmf": "1000000.00",
+            "balance_ex_mmf": "1000000.00"
+          },
+          {
+            "currency": "HKD",
+            "balance": "1000000.00",
+            "withdraw_cash": "1000000.00",
+            "frozen_buy_cash": "0.00",
+            "debit_interest": "",
+            "outstanding": "0.00",
+            "external_amount": "0",
+            "opening_balance_today": "",
+            "credit_interest": "",
+            "pending_deposit": "",
+            "withdraw_cash_ex_mmf": "1000000.00",
+            "total_amount": "1000000.00",
+            "margin_amount": "0.00",
+            "interest_amount": "0",
+            "settled_cash": "1000000.00",
+            "dividends_in_transit": "0.00",
+            "short_occupied": "0.00",
+            "financing_interest": "0.00",
+            "security_lending_interest": "0.00",
+            "portfolio_management_fee": "0.00",
+            "va_custody_fee": "0.00",
+            "total_amount_ex_mmf": "1000000.00",
+            "settled_cash_ex_mmf": "1000000.00",
+            "balance_ex_mmf": "1000000.00"
+          },
+          {
+            "currency": "SGD",
+            "balance": "1000000.00",
+            "withdraw_cash": "1000000.00",
+            "frozen_buy_cash": "0.00",
+            "debit_interest": "",
+            "outstanding": "0.00",
+            "external_amount": "0",
+            "opening_balance_today": "",
+            "credit_interest": "",
+            "pending_deposit": "",
+            "withdraw_cash_ex_mmf": "1000000.00",
+            "total_amount": "1000000.00",
+            "margin_amount": "0.00",
+            "interest_amount": "0",
+            "settled_cash": "1000000.00",
+            "dividends_in_transit": "0.00",
+            "short_occupied": "0.00",
+            "financing_interest": "0.00",
+            "security_lending_interest": "0.00",
+            "portfolio_management_fee": "0.00",
+            "va_custody_fee": "0.00",
+            "total_amount_ex_mmf": "1000000.00",
+            "settled_cash_ex_mmf": "1000000.00",
+            "balance_ex_mmf": "1000000.00"
+          }
+        ],
+        "account_no": "test-account-id",
+        "account_channel": "lb_papertrading"
+      }
+    },
+    "/v1/billing/targets_fee_info": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "financing_infos": {
+          "USD": {
+            "rate": "0",
+            "dft_rate": "0",
+            "exists": true
+          }
+        },
+        "security_lending_infos": {
+          "ST/SH/600180": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SH/600280": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SH/600467": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SH/600722": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SH/603030": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SH/603122": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SH/688066": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/000078": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/000756": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/000826": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/000908": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002038": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002122": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002144": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002145": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002275": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002548": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002642": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002820": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/002872": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/300086": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/300237": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/300290": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/300338": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/300703": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/300824": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/300927": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/301066": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/301089": {
+            "rate": "0",
+            "exists": false
+          },
+          "ST/SZ/301211": {
+            "rate": "0",
+            "exists": false
+          }
+        }
+      }
+    },
+    "/github/release/longbridge-desktop/stable/latest.json": {
+      "version": "1.2.0",
+      "created_at": "2026-11-17T10:11:23Z",
+      "published_at": "2026-11-18T06:07:09Z",
+      "release_notes": {
+        "en": "### New Features\r\n\r\n**Community & Messages**\r\n\r\n- **Community**: Added a stock discussion panel and a community window, where you can browse the latest, hot and expert posts, and post, comment, like and repost directly.\r\n- **Message Center**: Added a message center that groups notifications by category, including fund changes, community highlights, interactions and news, so you never miss what matters.\r\n\r\n**Market Watching & Research**\r\n\r\n- **Stock Detail**: Added a \"Related ETFs\" section that lists ETFs related to the stock; switch between long, short and passive ETFs in one click.\r\n- **Chart**: Timeline charts mark the day's high and low; horizontal lines show their price on the price axis; the volume sub chart in history timeshare is taller and can be resized by dragging.\r\n- **Earnings Calendar**: Filter by industry and report type, with year-over-year changes, to quickly find earnings for the sectors you follow.\r\n- **LongbridgeAI**: The symbol you are viewing is automatically @ mentioned when you open a chat, so you no longer need to type its code.\r\n\r\n**Watchlist & Orders**\r\n\r\n- **Watchlist**: Import and export your watchlist as CSV / Excel, with a preview of the changes before importing, making it easy to migrate from other platforms or back up your groups.\r\n- **Order**: Order detail is fully redesigned, showing order, fill and fee information at a glance, with the order history displayed as a timeline.\r\n\r\n### Improvements\r\n\r\n- Fixed an issue where the holdings table double-counted the market value and P/L of stock held partly inside an option combo.\r\n- Fixed an issue where take-profit / stop-loss attached orders disappeared from the K-line chart and could not be dragged to change the price after the parent order filled.\r\n- Navigate back and forward with the mouse side buttons; every standalone window can be closed with `cmd-w` / `ctrl-w`.\r\n- After clicking \"Update\", download progress shows directly in the title bar and you can restart with one click when it finishes, without a progress dialog.\r\n- The watchlist price flash is now off by default and can be turned on in Settings.\r\n- Fixed crashes on Windows after the system wakes up and at startup on some machines; opening the app again brings up the existing window instead of starting a second instance.",
+        "zh-CN": "### 新增\r\n\r\n**社区与消息**\r\n\r\n- **社区**：新增个股讨论面板和社区窗口，可浏览最新 / 热门 / 达人帖子，并直接发帖、评论、点赞和转发。\r\n- **消息中心**：新增消息中心，资金变动、社区看点、互动、资讯等通知分类汇总，重要信息不再错过。\r\n\r\n**看盘与研究**\r\n\r\n- **个股详情**：新增「相关 ETF」模块，汇总与该股相关的 ETF，做多、做空、被动持有三类一键切换查看。\r\n- **图表**：分时图标出当日最高价和最低价；水平线画线在价格轴上显示对应价格；历史分时的成交量副图加高，并可拖动调整高度。\r\n- **财报日历**：支持按行业和财报类型筛选，并显示同比变化，快速找到关注板块的财报。\r\n- **LongbridgeAI**：打开对话时自动 @ 当前查看的标的，提问无需再手动输入代码。\r\n\r\n**自选与订单**\r\n\r\n- **自选股**：支持用 CSV / Excel 导入和导出自选股，导入前可预览变更，方便从其他平台迁移或备份分组。\r\n- **订单**：订单详情全新改版，委托、成交与费用信息一目了然，订单记录按时间线展示。\r\n\r\n### 优化\r\n\r\n- 修复了部分正股组成组合期权时，持仓表重复计算这部分正股市值和盈亏的问题。\r\n- 修复了主单成交后，止盈止损附加单在 K 线上消失、无法拖动改价的问题。\r\n- 支持用鼠标侧键前进 / 后退；所有独立窗口都可用 `cmd-w` / `ctrl-w` 关闭。\r\n- 点击「更新」后直接在标题栏显示下载进度，下载完成一键重启，不再弹出进度窗口。\r\n- 自选列表的价格闪烁默认关闭，需要时可在设置中开启。\r\n- 修复了 Windows 上系统唤醒后、以及部分机器启动时崩溃的问题；重复打开应用时唤起已有窗口，不再多开。",
+        "zh-HK": "### 新增\r\n\r\n**社區與訊息**\r\n\r\n- **社區**：新增個股討論面板和社區視窗，可瀏覽最新 / 熱門 / 達人帖子，並直接發帖、評論、點讚和轉發。\r\n- **訊息中心**：新增訊息中心，資金變動、社區看點、互動、資訊等通知分類匯總，重要訊息不再錯過。\r\n\r\n**看盤與研究**\r\n\r\n- **個股詳情**：新增「相關 ETF」模組，匯總與該股相關的 ETF，做多、做空、被動持有三類一鍵切換查看。\r\n- **圖表**：分時圖標出當日最高價和最低價；水平線畫線在價格軸上顯示對應價格；歷史分時的成交量副圖加高，並可拖動調整高度。\r\n- **財報日曆**：支援按行業和財報類型篩選，並顯示按年變化，快速找到關注板塊的財報。\r\n- **LongbridgeAI**：打開對話時自動 @ 當前查看的標的，提問無需再手動輸入代碼。\r\n\r\n**自選與訂單**\r\n\r\n- **自選股**：支援用 CSV / Excel 匯入和匯出自選股，匯入前可預覽變更，方便從其他平台遷移或備份分組。\r\n- **訂單**：訂單詳情全新改版，委託、成交與費用資訊一目了然，訂單記錄按時間線展示。\r\n\r\n### 優化\r\n\r\n- 修復了部分正股組成組合期權時，持倉表重複計算這部分正股市值和盈虧的問題。\r\n- 修復了主單成交後，止盈止損附加單在 K 線上消失、無法拖動改價的問題。\r\n- 支援用滑鼠側鍵前進 / 後退；所有獨立視窗都可用 `cmd-w` / `ctrl-w` 關閉。\r\n- 點擊「更新」後直接在標題列顯示下載進度，下載完成一鍵重新啟動，不再彈出進度視窗。\r\n- 自選列表的價格閃爍預設關閉，需要時可在設定中開啟。\r\n- 修復了 Windows 上系統喚醒後、以及部分機器啟動時崩潰的問題；重複打開應用時喚起已有視窗，不再多開。"
+      },
+      "assets": [
+        {
+          "name": "longbridge-v1.2.0-g7595e75-linux-x86_64.deb",
+          "url": "https://assets.lbkrs.com/github/release/longbridge-desktop/stable/longbridge-v1.2.0-g7595e75-linux-x86_64.deb",
+          "sha256": "a700f50ed0f7ff7365de076b9541b80e711c52acee7d78f694b54c273fa7ff9c"
+        },
+        {
+          "name": "longbridge-v1.2.0-g7595e75-linux-x86_64.tar.gz",
+          "url": "https://assets.lbkrs.com/github/release/longbridge-desktop/stable/longbridge-v1.2.0-g7595e75-linux-x86_64.tar.gz",
+          "sha256": "f2a70851026b303c7df83caf77673e224fb21c502b6f202a995b2887fa43b507"
+        },
+        {
+          "name": "longbridge-v1.2.0-g7595e75-macos-aarch64.dmg",
+          "url": "https://assets.lbkrs.com/github/release/longbridge-desktop/stable/longbridge-v1.2.0-g7595e75-macos-aarch64.dmg",
+          "sha256": "0b389c7249467c2db06844b124d51b187cc26aeb65edce3612953e0ef55f5a9a"
+        },
+        {
+          "name": "longbridge-v1.2.0-g7595e75-macos-x86_64.dmg",
+          "url": "https://assets.lbkrs.com/github/release/longbridge-desktop/stable/longbridge-v1.2.0-g7595e75-macos-x86_64.dmg",
+          "sha256": "a88e2275a374eeb518064ec2cb96bdb30515a65c74e7fd578fe85de8b4caaf07"
+        },
+        {
+          "name": "longbridge-v1.2.0-g7595e75-windows-x86_64.exe",
+          "url": "https://assets.lbkrs.com/github/release/longbridge-desktop/stable/longbridge-v1.2.0-g7595e75-windows-x86_64.exe",
+          "sha256": "d03344ba6f3347005b50dfea2da55ae85eb7aa6d0a692ab7ba611a9817b25bce"
+        },
+        {
+          "name": "longbridge-v1.2.0-g7595e75-windows-x86_64.zip",
+          "url": "https://assets.lbkrs.com/github/release/longbridge-desktop/stable/longbridge-v1.2.0-g7595e75-windows-x86_64.zip",
+          "sha256": "bd960472636770ee6d7cbb731dcb665637e24f352b93d3058af736c47fe5567f"
+        }
+      ]
+    },
+    "/v2/quote/us_short_trades": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "counter_id": "ST/US/AAPL",
+        "data": [
+          {
+            "timestamp": "1789358400",
+            "nus_amount": "4010989",
+            "total_amount": "9364922",
+            "ny_amount": "0",
+            "close": "332.827",
+            "rate": "0.4283"
+          },
+          {
+            "timestamp": "1789444800",
+            "nus_amount": "3167680",
+            "total_amount": "9067303",
+            "ny_amount": "0",
+            "close": "331.088",
+            "rate": "0.3494"
+          },
+          {
+            "timestamp": "1789531200",
+            "nus_amount": "3215227",
+            "total_amount": "11310428",
+            "ny_amount": "0",
+            "close": "332.157",
+            "rate": "0.2843"
+          },
+          {
+            "timestamp": "1789617600",
+            "nus_amount": "3326181",
+            "total_amount": "11219345",
+            "ny_amount": "0",
+            "close": "336.744",
+            "rate": "0.2965"
+          },
+          {
+            "timestamp": "1789704000",
+            "nus_amount": "12402065",
+            "total_amount": "42072515",
+            "ny_amount": "0",
+            "close": "335.875",
+            "rate": "0.2948"
+          },
+          {
+            "timestamp": "1790049600",
+            "nus_amount": "2759118",
+            "total_amount": "10517958",
+            "ny_amount": "0",
+            "close": "339.492",
+            "rate": "0.2623"
+          },
+          {
+            "timestamp": "1790136000",
+            "nus_amount": "3593854",
+            "total_amount": "8784625",
+            "ny_amount": "0",
+            "close": "336.764",
+            "rate": "0.4091"
+          },
+          {
+            "timestamp": "1790222400",
+            "nus_amount": "2356834",
+            "total_amount": "6694207",
+            "ny_amount": "0",
+            "close": "335.665",
+            "rate": "0.3521"
+          },
+          {
+            "timestamp": "1790308800",
+            "nus_amount": "2707031",
+            "total_amount": "6772695",
+            "ny_amount": "0",
+            "close": "340.811",
+            "rate": "0.3997"
+          },
+          {
+            "timestamp": "1790568000",
+            "nus_amount": "3115668",
+            "total_amount": "8958068",
+            "ny_amount": "0",
+            "close": "338.143",
+            "rate": "0.3478"
+          },
+          {
+            "timestamp": "1790654400",
+            "nus_amount": "3150950",
+            "total_amount": "10594068",
+            "ny_amount": "0",
+            "close": "329.150",
+            "rate": "0.2974"
+          },
+          {
+            "timestamp": "1790740800",
+            "nus_amount": "3124755",
+            "total_amount": "15626032",
+            "ny_amount": "0",
+            "close": "332.767",
+            "rate": "0.2000"
+          },
+          {
+            "timestamp": "1790913600",
+            "nus_amount": "2700586",
+            "total_amount": "8502154",
+            "ny_amount": "0",
+            "close": "333.436",
+            "rate": "0.3176"
+          },
+          {
+            "timestamp": "1791172800",
+            "nus_amount": "3996219",
+            "total_amount": "10247913",
+            "ny_amount": "0",
+            "close": "332.637",
+            "rate": "0.3900"
+          },
+          {
+            "timestamp": "1791259200",
+            "nus_amount": "1847089",
+            "total_amount": "7686729",
+            "ny_amount": "0",
+            "close": "333.376",
+            "rate": "0.2403"
+          },
+          {
+            "timestamp": "1791345600",
+            "nus_amount": "2160368",
+            "total_amount": "9175006",
+            "ny_amount": "0",
+            "close": "336.414",
+            "rate": "0.2355"
+          },
+          {
+            "timestamp": "1791432000",
+            "nus_amount": "3047532",
+            "total_amount": "8096392",
+            "ny_amount": "0",
+            "close": "340.161",
+            "rate": "0.3764"
+          },
+          {
+            "timestamp": "1791518400",
+            "nus_amount": "2742821",
+            "total_amount": "6781616",
+            "ny_amount": "0",
+            "close": "336.384",
+            "rate": "0.4044"
+          },
+          {
+            "timestamp": "1791777600",
+            "nus_amount": "2156454",
+            "total_amount": "6107452",
+            "ny_amount": "0",
+            "close": "340.711",
+            "rate": "0.3531"
+          },
+          {
+            "timestamp": "1791864000",
+            "nus_amount": "2933554",
+            "total_amount": "9266359",
+            "ny_amount": "0",
+            "close": "341.011",
+            "rate": "0.3166"
+          },
+          {
+            "timestamp": "1791950400",
+            "nus_amount": "4064493",
+            "total_amount": "12820262",
+            "ny_amount": "0",
+            "close": "342.699",
+            "rate": "0.3170"
+          },
+          {
+            "timestamp": "1792036800",
+            "nus_amount": "5078106",
+            "total_amount": "9422019",
+            "ny_amount": "0",
+            "close": "341.740",
+            "rate": "0.5390"
+          },
+          {
+            "timestamp": "1792123200",
+            "nus_amount": "4645812",
+            "total_amount": "12418998",
+            "ny_amount": "0",
+            "close": "343.199",
+            "rate": "0.3741"
+          },
+          {
+            "timestamp": "1792382400",
+            "nus_amount": "4232389",
+            "total_amount": "9713623",
+            "ny_amount": "0",
+            "close": "342.679",
+            "rate": "0.4357"
+          },
+          {
+            "timestamp": "1792468800",
+            "nus_amount": "2997929",
+            "total_amount": "7439796",
+            "ny_amount": "0",
+            "close": "339.242",
+            "rate": "0.4030"
+          },
+          {
+            "timestamp": "1792555200",
+            "nus_amount": "3337236",
+            "total_amount": "9830467",
+            "ny_amount": "0",
+            "close": "343.729",
+            "rate": "0.3395"
+          },
+          {
+            "timestamp": "1792641600",
+            "nus_amount": "6169751",
+            "total_amount": "12183350",
+            "ny_amount": "0",
+            "close": "347.955",
+            "rate": "0.5064"
+          },
+          {
+            "timestamp": "1792728000",
+            "nus_amount": "3801317",
+            "total_amount": "8876670",
+            "ny_amount": "0",
+            "close": "347.461",
+            "rate": "0.4282"
+          },
+          {
+            "timestamp": "1792987200",
+            "nus_amount": "4978430",
+            "total_amount": "11992893",
+            "ny_amount": "0",
+            "close": "343.649",
+            "rate": "0.4151"
+          },
+          {
+            "timestamp": "1793073600",
+            "nus_amount": "4638200",
+            "total_amount": "10623822",
+            "ny_amount": "0",
+            "close": "346.836",
+            "rate": "0.4366"
+          },
+          {
+            "timestamp": "1793160000",
+            "nus_amount": "4509689",
+            "total_amount": "10611779",
+            "ny_amount": "0",
+            "close": "343.569",
+            "rate": "0.4250"
+          },
+          {
+            "timestamp": "1793246400",
+            "nus_amount": "4483756",
+            "total_amount": "9891680",
+            "ny_amount": "0",
+            "close": "348.645",
+            "rate": "0.4533"
+          },
+          {
+            "timestamp": "1793332800",
+            "nus_amount": "7501849",
+            "total_amount": "17424470",
+            "ny_amount": "0",
+            "close": "344.368",
+            "rate": "0.4305"
+          },
+          {
+            "timestamp": "1793595600",
+            "nus_amount": "5661056",
+            "total_amount": "12376362",
+            "ny_amount": "0",
+            "close": "338.063",
+            "rate": "0.4574"
+          },
+          {
+            "timestamp": "1793682000",
+            "nus_amount": "6300972",
+            "total_amount": "11608811",
+            "ny_amount": "0",
+            "close": "331.648",
+            "rate": "0.5428"
+          },
+          {
+            "timestamp": "1793768400",
+            "nus_amount": "11093474",
+            "total_amount": "21171418",
+            "ny_amount": "0",
+            "close": "349.244",
+            "rate": "0.5240"
+          },
+          {
+            "timestamp": "1793854800",
+            "nus_amount": "7630520",
+            "total_amount": "18694421",
+            "ny_amount": "0",
+            "close": "343.908",
+            "rate": "0.4082"
+          },
+          {
+            "timestamp": "1793941200",
+            "nus_amount": "4197170",
+            "total_amount": "12214493",
+            "ny_amount": "0",
+            "close": "342.110",
+            "rate": "0.3436"
+          },
+          {
+            "timestamp": "1794200400",
+            "nus_amount": "3914994",
+            "total_amount": "12837028",
+            "ny_amount": "0",
+            "close": "350.423",
+            "rate": "0.3050"
+          },
+          {
+            "timestamp": "1794373200",
+            "nus_amount": "3646416",
+            "total_amount": "8492543",
+            "ny_amount": "0",
+            "close": "355.360",
+            "rate": "0.4294"
+          },
+          {
+            "timestamp": "1794546000",
+            "nus_amount": "3096513",
+            "total_amount": "8936770",
+            "ny_amount": "0",
+            "close": "356.270",
+            "rate": "0.3465"
+          },
+          {
+            "timestamp": "1794891600",
+            "nus_amount": "4543151",
+            "total_amount": "10425942",
+            "ny_amount": "0",
+            "close": "351.910",
+            "rate": "0.4358"
+          },
+          {
+            "timestamp": "1794978000",
+            "nus_amount": "3060705",
+            "total_amount": "7764277",
+            "ny_amount": "0",
+            "close": "352.450",
+            "rate": "0.3942"
+          },
+          {
+            "timestamp": "1795064400",
+            "nus_amount": "3883921",
+            "total_amount": "10266757",
+            "ny_amount": "0",
+            "close": "349.210",
+            "rate": "0.3783"
+          },
+          {
+            "timestamp": "1795410000",
+            "nus_amount": "6282152",
+            "total_amount": "16548238",
+            "ny_amount": "0",
+            "close": "349.080",
+            "rate": "0.3796"
+          },
+          {
+            "timestamp": "1795496400",
+            "nus_amount": "4312693",
+            "total_amount": "10980776",
+            "ny_amount": "0",
+            "close": "354.070",
+            "rate": "0.3927"
+          }
+        ],
+        "sources": 1
+      }
+    },
+    "/v1/portfolio/pnl/latest_dt": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "start_date": "2026-11-24",
+        "end_date": "2026-11-25",
+        "trade_update_date": "2026-11-24",
+        "updated_date": "2026-11-25",
+        "updated_at": "1795607657",
+        "trade_update_time": "1795478400"
+      }
+    },
+    "/portfolio/asset/GetProfitAnalysisSummary": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "updated_at": "1795607665",
+        "sum_profit": "0.00",
+        "sum_profit_rate": "0.0000",
+        "profits": {
+          "stock": "0",
+          "fund": "",
+          "mmf": "",
+          "other": "",
+          "summary_info": [
+            {
+              "profit_max": "",
+              "loss_max": "",
+              "profit_max_name": "",
+              "loss_max_name": "",
+              "asset_type": "stock",
+              "profit_max_counter_id": "",
+              "loss_max_counter_id": "",
+              "profit_max_symbol": "",
+              "loss_max_symbol": ""
+            },
+            {
+              "profit_max": "",
+              "loss_max": "",
+              "profit_max_name": "",
+              "loss_max_name": "",
+              "asset_type": "fund",
+              "profit_max_counter_id": "",
+              "loss_max_counter_id": "",
+              "profit_max_symbol": "",
+              "loss_max_symbol": ""
+            },
+            {
+              "profit_max": "",
+              "loss_max": "",
+              "profit_max_name": "",
+              "loss_max_name": "",
+              "asset_type": "crypto",
+              "profit_max_counter_id": "",
+              "loss_max_counter_id": "",
+              "profit_max_symbol": "",
+              "loss_max_symbol": ""
+            }
+          ],
+          "ipo_subscription": 0,
+          "ipo_hit": 0,
+          "cumulative_transaction_amount": "--",
+          "crypto": "0"
+        },
+        "sum_amount_chart": [
+          {
+            "per": "12336938.5",
+            "date_timestamp": "1795478400",
+            "current_day_profit": "0",
+            "simple_earning_yield": "0",
+            "time_earning_yield": "0",
+            "accumulate_simple_earning_yield": "0.0000",
+            "accumulate_time_earning_yield": "0",
+            "date_time": "2026-11-24"
+          },
+          {
+            "per": "12336938.5",
+            "date_timestamp": "1795564800",
+            "current_day_profit": "0",
+            "simple_earning_yield": "0",
+            "time_earning_yield": "0",
+            "accumulate_simple_earning_yield": "0.0000",
+            "accumulate_time_earning_yield": "0",
+            "date_time": "2026-11-25"
+          }
+        ],
+        "profit_rate_chart": [],
+        "is_traded": true,
+        "currency": "CNH",
+        "total_simple_earning_yield": "0.0000",
+        "total_time_earning_yield": "0",
+        "year_earing_calendar_chart": [
+          {
+            "startAssetValue": "0",
+            "currentAssetValue": "12336938.5",
+            "date_key": "2026-11",
+            "current_profit": "0",
+            "simple_earning_yield": "0.0000",
+            "time_earning_yield": "0.0000"
+          }
+        ],
+        "invest_amount": "12336938.50",
+        "initial_asset_value": "0.00",
+        "ending_asset_value": "12336938.50",
+        "current_total_asset": "12336938.50",
+        "total_year_earing_calendar_chart": [
+          {
+            "startAssetValue": "0",
+            "currentAssetValue": "12336938.5",
+            "date_key": "2026",
+            "current_profit": "0",
+            "simple_earning_yield": "0.0000",
+            "time_earning_yield": "0.0000"
+          }
+        ],
+        "start_time": "1795478400",
+        "end_time": "1795607665",
+        "trade_update_time": "1795478400",
+        "updated_date": "2026-11-25",
+        "start_date": "2026-11-24",
+        "end_date": "2026-11-25",
+        "trade_update_date": "2026-11-24",
+        "trade_stock_num": "0"
+      }
+    },
+    "/v1/orders/trade_analysis": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "market": "US",
+        "natural_date": "2026-11-25",
+        "cash_balance": "0",
+        "market_value": "0.00",
+        "total_orders": "0",
+        "total_trades": "0",
+        "total_trade_amount": "0.00",
+        "today_pl": "0.00",
+        "currency": "USD",
+        "buy_trades": "0",
+        "buy_orders": "0",
+        "buy_amount": "0.00",
+        "sell_trades": "0",
+        "sell_orders": "0",
+        "sell_amount": "0.00",
+        "transaction_amount": "0.00"
+      }
+    },
+    "/v1/quote/price_line": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "prev_close": "51285.730",
+        "prices": [
+          {
+            "price": "52389.750",
+            "timestamp": "1794200400"
+          },
+          {
+            "price": "52231.890",
+            "timestamp": "1794286800"
+          },
+          {
+            "price": "52486.490",
+            "timestamp": "1794373200"
+          },
+          {
+            "price": "52297.090",
+            "timestamp": "1794459600"
+          },
+          {
+            "price": "52347.550",
+            "timestamp": "1794546000"
+          },
+          {
+            "price": "51608.170",
+            "timestamp": "1794805200"
+          },
+          {
+            "price": "50759.420",
+            "timestamp": "1794891600"
+          },
+          {
+            "price": "50198.170",
+            "timestamp": "1794978000"
+          },
+          {
+            "price": "49097.060",
+            "timestamp": "1795064400"
+          },
+          {
+            "price": "48147.330",
+            "timestamp": "1795150800"
+          },
+          {
+            "price": "49595.310",
+            "timestamp": "1795410000"
+          },
+          {
+            "price": "50018.700",
+            "timestamp": "1795496400"
+          }
+        ]
+      }
+    },
+    "/v1/account/update_setting": {
+      "code": 0,
+      "message": "success",
+      "data": {}
+    },
+    "/v1/quote/quant/backtestes": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "list": []
+      }
+    },
+    "/v1/quote/quant/signal_alerts": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "list": []
+      }
+    },
+    "/v1/quote/quant/strategies": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "list": []
+      }
+    },
+    "/v1/quote/quant/signal_alert/triggers": {
+      "code": 0,
+      "message": "success",
+      "data": {
+        "list": [],
+        "total": "0"
+      }
+    }
+  }
+}

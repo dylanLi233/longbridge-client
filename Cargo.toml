@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "lb-contract",
+    "lb-client",
+    "lb-ui",      # UI组：gpui-kit app，引用 lb-contract + Store 事件流
+]
+
+[workspace.dependencies]
+lb-contract = { path = "lb-contract" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+debug = "limited"
+split-debuginfo = "unpacked"
+
+# gpui-pre / resvg / rustybuzz / taffy 等在 debug 下不优化会明显卡顿
+[profile.dev.package."*"]
+opt-level = 2

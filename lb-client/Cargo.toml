@@ -1,0 +1,28 @@
+[package]
+name = "lb-client"
+version = "0.1.0"
+edition = "2024"
+description = "长桥私有行情客户端与 QuoteStore"
+
+[dependencies]
+lb-contract = { path = "../lb-contract" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = "0.22"
+flate2 = "1"
+futures-util = { version = "0.3", features = ["sink"] }
+log = "0.4"
+png = "0.18"
+prost = "0.14"
+qrcode = { version = "0.14", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
+rusqlite = "0.39"
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+
+[build-dependencies]
+prost-build = { version = "0.14", default-features = false }
+protox = "0.9"

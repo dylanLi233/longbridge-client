@@ -1,0 +1,11 @@
+[package]
+name = "lb-contract"
+version = "0.1.0"
+edition = "2021"
+description = "数据契约：逆向组(lb-client)与UI组(gpui-kit)的唯一共享类型。纯数据+serde，零依赖业务。"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[lib]
+path = "src/lib.rs"

@@ -1,0 +1,4 @@
+.assets-tmp
+target/
+.DS_Store
+captures/

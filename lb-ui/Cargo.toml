@@ -1,0 +1,49 @@
+[package]
+name = "lb-ui"
+version = "0.1.0"
+edition = "2024"
+description = "长桥桌面端 UI（gpui-kit + lb-contract）"
+
+# lib 给 tests/snapshots.rs 用（视觉快照要引 pages/prefs/theme）；
+# bin 还是 lb-ui 本体
+[lib]
+name = "lb_ui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lb-ui"
+path = "src/main.rs"
+
+# 视觉快照是独立可执行文件（MacPlatform 必须在主线程创建，标准 harness 跑在线程池里会 panic）
+[[test]]
+name = "snapshots"
+harness = false
+
+[dependencies]
+lb-contract = { workspace = true }
+lb-client = { path = "../lb-client" }
+gpui-kit = { path = "../../gpui-kit/crates/kit" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = "1"
+rusqlite = "0.39"
+tempfile = "3"
+libc = "0.2"
+jiff = "1"
+tokio = { version = "1", features = ["rt", "sync"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Embed gpui-kit's icons in debug builds so Finder launches do not read the source checkout.
+rust-embed = { version = "8.7.2", features = ["debug-embed"] }
+# 系统托盘：与官方 tray::macos::MacOSTray 同款 NSStatusBar（gpui 自带依赖，零新增编译）
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSApplication"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSArray", "NSEnumerator", "NSGeometry", "NSObject", "NSObjCRuntime", "NSThread", "NSDate", "NSZone"] }
+
+[dev-dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"
+# UI 自测：VisualTestContext 离屏渲染真窗口 + 模拟点击/键盘 + debug_bounds 查元素位置，
+# 让 agent 不靠屏幕也能自己操作 UI、断言状态（沙箱无屏幕访问权和 System Events 权限）
+gpui-kit = { path = "../../gpui-kit/crates/kit", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
