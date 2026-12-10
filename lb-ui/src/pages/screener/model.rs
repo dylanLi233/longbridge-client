@@ -29,13 +29,25 @@ pub(super) enum Metric {
     EarningsPerShareGrowth,
     Dividend,
     DividendGrowth,
+    Assets,
+    Leverage,
+    BookValuePerShare,
+    BookValueGrowth,
+    Revenue,
+    NetIncome,
+    EarningsPerShare,
+    ReturnOnAssets,
+    AssetTurnover,
+    AssetGrowth,
+    DividendPayout,
+    FiveYearAverageDividend,
+    DividendPerShare,
 }
 
 impl Metric {
     /// 对应官方选股器 `/v1/calc/filter/ai/search` 的指标 key。
-    /// 官方 39 个指标里和本地 Metric 对得上的；对不上的返回 None（本地筛选回落）。
-    pub(super) fn official_key(self) -> Option<&'static str> {
-        Some(match self {
+    pub(super) fn official_key(self) -> &'static str {
+        match self {
             Self::Price => "filter_prevclose",
             Self::Change => "filter_prevchg",
             Self::Turnover => "filter_balance",
@@ -55,14 +67,27 @@ impl Metric {
             Self::EarningsPerShareGrowth => "filter_epsgrowthyoy",
             Self::Dividend => "filter_divyld",
             Self::DividendGrowth => "filter_dpsyoy",
-        })
+            Self::Assets => "filter_assets",
+            Self::Leverage => "filter_leverage",
+            Self::BookValuePerShare => "filter_bpsmrq",
+            Self::BookValueGrowth => "filter_bpsgrowthyoy",
+            Self::Revenue => "filter_sales",
+            Self::NetIncome => "filter_netincome",
+            Self::EarningsPerShare => "filter_epsttm",
+            Self::ReturnOnAssets => "filter_roa",
+            Self::AssetTurnover => "filter_asset_turnover",
+            Self::AssetGrowth => "filter_assetgrowthyoy",
+            Self::DividendPayout => "filter_dpseps",
+            Self::FiveYearAverageDividend => "filter_fiveyearavgdps",
+            Self::DividendPerShare => "filter_dividend",
+        }
     }
 
     /// 本地单位 → 官方单位。本地「亿」→ 官方「元」；其它同单位。
     pub(super) fn to_official_unit(self, value: f64) -> f64 {
         match self {
             // Captured search requests express filter_marketcap in hundreds of millions.
-            Self::Turnover | Self::FloatMarketCap | Self::Debt => value * 1e8,
+            Self::Turnover => value * 1e8,
             _ => value,
         }
     }
@@ -88,6 +113,19 @@ impl Metric {
             Self::EarningsPerShareGrowth => "每股收益增幅",
             Self::Dividend => "股息率",
             Self::DividendGrowth => "股息增长率",
+            Self::Assets => "总资产 (MRQ)",
+            Self::Leverage => "权益乘数",
+            Self::BookValuePerShare => "每股净资产 (MRQ)",
+            Self::BookValueGrowth => "每股净资产增幅 (MRQ)",
+            Self::Revenue => "营业收入 (TTM)",
+            Self::NetIncome => "净利润 (TTM)",
+            Self::EarningsPerShare => "每股收益 (TTM)",
+            Self::ReturnOnAssets => "资产回报率 (TTM)",
+            Self::AssetTurnover => "资产周转率",
+            Self::AssetGrowth => "总资产增幅 (MRQ)",
+            Self::DividendPayout => "股息发放率",
+            Self::FiveYearAverageDividend => "五年平均每股股息",
+            Self::DividendPerShare => "每股股息 (TTM)",
         }
     }
 
@@ -97,16 +135,26 @@ impl Metric {
             Self::MonthChange => "月涨跌幅",
             Self::YearChange => "年内涨跌幅",
             Self::ReturnOnEquity => "ROE",
+            Self::ReturnOnAssets => "ROA",
+            Self::AssetGrowth => "总资产增幅",
+            Self::FiveYearAverageDividend => "五年平均股息",
+            Self::DividendPerShare => "每股股息",
             Self::EarningsPerShareGrowth => "EPS 增幅",
             _ => self.label(),
         }
     }
 
+    pub(super) fn filter_label(self) -> String {
+        format!("{} {}", self.label(), self.unit()).trim_end().to_owned()
+    }
+
     fn unit(self) -> &'static str {
         match self {
-            Self::Price | Self::Volume => "",
-            Self::Turnover | Self::MarketCap | Self::FloatMarketCap | Self::Debt => "亿",
-            Self::Pe | Self::Pb => "倍",
+            Self::Price | Self::Volume | Self::BookValuePerShare | Self::EarningsPerShare
+            | Self::FiveYearAverageDividend | Self::DividendPerShare => "",
+            Self::Turnover | Self::MarketCap | Self::FloatMarketCap | Self::Debt | Self::Assets
+            | Self::Revenue | Self::NetIncome => "亿",
+            Self::Pe | Self::Pb | Self::Leverage | Self::AssetTurnover => "倍",
             _ => "%",
         }
     }
@@ -121,11 +169,18 @@ impl Metric {
                 | Self::FloatMarketCap
                 | Self::Debt
                 | Self::DebtRatio
+                | Self::Assets
                 | Self::Dividend
+                | Self::FiveYearAverageDividend
+                | Self::DividendPerShare
         )
     }
 
-    fn group(self) -> FilterGroup {
+    fn supports_zero_range(self) -> bool {
+        matches!(self, Self::Dividend | Self::FiveYearAverageDividend | Self::DividendPerShare)
+    }
+
+    pub(super) fn group(self) -> FilterGroup {
         match self {
             Self::Price
             | Self::Change
@@ -133,15 +188,17 @@ impl Metric {
             | Self::Volume
             | Self::MonthChange
             | Self::YearChange => FilterGroup::Quotes,
-            Self::MarketCap | Self::FloatMarketCap | Self::Debt | Self::DebtRatio => {
-                FilterGroup::Size
-            }
+            Self::MarketCap | Self::FloatMarketCap | Self::Debt | Self::DebtRatio
+            | Self::Assets | Self::Leverage | Self::BookValuePerShare | Self::BookValueGrowth
+            | Self::Revenue | Self::NetIncome | Self::EarningsPerShare => FilterGroup::Size,
             Self::Pe | Self::Pb => FilterGroup::Valuation,
-            Self::ReturnOnEquity | Self::NetMargin => FilterGroup::Profitability,
-            Self::ProfitGrowth | Self::RevenueGrowth | Self::EarningsPerShareGrowth => {
-                FilterGroup::Growth
+            Self::ReturnOnEquity | Self::NetMargin | Self::ReturnOnAssets | Self::AssetTurnover => {
+                FilterGroup::Profitability
             }
-            Self::Dividend | Self::DividendGrowth => FilterGroup::Dividends,
+            Self::ProfitGrowth | Self::RevenueGrowth | Self::EarningsPerShareGrowth
+            | Self::AssetGrowth => FilterGroup::Growth,
+            Self::Dividend | Self::DividendGrowth | Self::DividendPayout
+            | Self::FiveYearAverageDividend | Self::DividendPerShare => FilterGroup::Dividends,
         }
     }
 
@@ -176,11 +233,24 @@ impl Metric {
             Self::ProfitGrowth => Some(row.fundamentals?.profit_growth),
             Self::RevenueGrowth => Some(row.fundamentals?.revenue_growth),
             Self::EarningsPerShareGrowth => Some(row.fundamentals?.earnings_per_share_growth),
+            Self::Assets => row.fundamentals?.assets_in_hundred_millions,
+            Self::Leverage => row.fundamentals?.leverage,
+            Self::BookValuePerShare => row.fundamentals?.book_value_per_share,
+            Self::BookValueGrowth => row.fundamentals?.book_value_growth,
+            Self::Revenue => row.fundamentals?.revenue_in_hundred_millions,
+            Self::NetIncome => row.fundamentals?.net_income_in_hundred_millions,
+            Self::EarningsPerShare => row.fundamentals?.earnings_per_share,
+            Self::ReturnOnAssets => row.fundamentals?.return_on_assets,
+            Self::AssetTurnover => row.fundamentals?.asset_turnover,
+            Self::AssetGrowth => row.fundamentals?.asset_growth,
+            Self::DividendPayout => row.fundamentals?.dividend_payout,
+            Self::FiveYearAverageDividend => row.fundamentals?.five_year_average_dividend,
+            Self::DividendPerShare => row.fundamentals?.dividend_per_share,
         }
     }
 
     pub(super) fn display_value(self, row: &ResultRow<'_>) -> String {
-        let Some(value) = self.value(row) else {
+        let Some(value) = self.value(row).filter(|value| value.is_finite()) else {
             return "—".into();
         };
         match self {
@@ -190,8 +260,8 @@ impl Metric {
             Self::Volume => format_compact_cn(value),
             _ if self.unit() == "亿" && value == 0.0 => "0".into(),
             _ if self.unit() == "亿" => format_compact_cn(value * 1e8),
-            Self::Pe | Self::Pb => format!("{value:.2}"),
-            _ => format!("{value:.2}%"),
+            _ if self.unit() == "%" => format!("{value:.2}%"),
+            _ => format!("{value:.2}"),
         }
     }
 }
@@ -227,7 +297,7 @@ impl FilterGroup {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Quotes => "行情",
-            Self::Size => "规模与负债",
+            Self::Size => "公司规模与财务",
             Self::Valuation => "估值",
             Self::Profitability => "盈利",
             Self::Growth => "成长",
@@ -239,11 +309,16 @@ impl FilterGroup {
         use Metric::*;
         match self {
             Self::Quotes => &[Price, Change, MonthChange, YearChange, Volume, Turnover],
-            Self::Size => &[MarketCap, FloatMarketCap, Debt, DebtRatio],
+            Self::Size => &[
+                MarketCap, FloatMarketCap, Assets, Debt, DebtRatio, Leverage, BookValuePerShare,
+                BookValueGrowth, Revenue, NetIncome, EarningsPerShare,
+            ],
             Self::Valuation => &[MarketCap, Pe, Pb],
-            Self::Profitability => &[ReturnOnEquity, NetMargin],
-            Self::Growth => &[RevenueGrowth, ProfitGrowth, EarningsPerShareGrowth],
-            Self::Dividends => &[Dividend, DividendGrowth],
+            Self::Profitability => &[ReturnOnEquity, NetMargin, ReturnOnAssets, AssetTurnover],
+            Self::Growth => &[RevenueGrowth, ProfitGrowth, EarningsPerShareGrowth, AssetGrowth],
+            Self::Dividends => &[
+                Dividend, DividendPayout, FiveYearAverageDividend, DividendGrowth, DividendPerShare,
+            ],
         }
     }
 }
@@ -264,6 +339,7 @@ impl Limit {
         }
     }
 
+    #[cfg(test)]
     fn matches(self, value: f64, threshold: f64) -> bool {
         match self {
             Self::AtLeast => value >= threshold,
@@ -284,6 +360,10 @@ impl FilterField {
         self.0.group()
     }
 
+    pub(super) fn is_upper_bound(self) -> bool {
+        self.1 == Below
+    }
+
     pub(super) fn label(self) -> String {
         format!("{} {} {}", self.0.label(), self.1.symbol(), self.0.unit())
             .trim_end()
@@ -291,21 +371,21 @@ impl FilterField {
     }
 
     /// 转成官方 filter（区间端）。本地 `Above`/`AtLeast` → `min`，`Below` → `max`。
-    /// 单位换算：市值/成交额/负债本地「亿」→ 官方「元」。
-    pub(super) fn official_filter(self, threshold: f64) -> Option<crate::store::OfficialFilter> {
-        let key = self.0.official_key()?.to_owned();
+    /// 市值与报表指标的筛选端点以「亿」接收金额。
+    pub(super) fn official_filter(self, threshold: f64) -> crate::store::OfficialFilter {
+        let key = self.0.official_key().to_owned();
         let value = self.0.to_official_unit(threshold);
         let text = format!("{value}");
         let (min, max) = match self.1 {
             Limit::Above | Limit::AtLeast => (Some(text), None),
             Limit::Below => (None, Some(text)),
         };
-        Some(crate::store::OfficialFilter {
+        crate::store::OfficialFilter {
             key,
             min,
             max,
             value: None,
-        })
+        }
     }
 
     pub(super) fn condition(self, threshold: f64) -> String {
@@ -348,7 +428,7 @@ const REVENUE_MIN: FilterField = FilterField(Metric::RevenueGrowth, Above);
 const EPS_MIN: FilterField = FilterField(Metric::EarningsPerShareGrowth, Above);
 const DIVIDEND_GROWTH_MIN: FilterField = FilterField(Metric::DividendGrowth, Above);
 
-pub(super) const FILTER_FIELDS: [FilterField; 26] = [
+pub(super) const FILTER_FIELDS: [FilterField; 60] = [
     PRICE_MIN,
     CHANGE_MIN,
     TURNOVER_MIN,
@@ -375,6 +455,40 @@ pub(super) const FILTER_FIELDS: [FilterField; 26] = [
     FilterField(Metric::Price, Below),
     FilterField(Metric::DebtRatio, AtLeast),
     FilterField(Metric::NetMargin, Below),
+    FilterField(Metric::FloatMarketCap, AtLeast),
+    FilterField(Metric::Debt, AtLeast),
+    FilterField(Metric::Assets, AtLeast),
+    FilterField(Metric::Assets, Below),
+    FilterField(Metric::Leverage, AtLeast),
+    FilterField(Metric::Leverage, Below),
+    FilterField(Metric::BookValuePerShare, AtLeast),
+    FilterField(Metric::BookValuePerShare, Below),
+    FilterField(Metric::BookValueGrowth, AtLeast),
+    FilterField(Metric::BookValueGrowth, Below),
+    FilterField(Metric::Revenue, AtLeast),
+    FilterField(Metric::Revenue, Below),
+    FilterField(Metric::NetIncome, AtLeast),
+    FilterField(Metric::NetIncome, Below),
+    FilterField(Metric::EarningsPerShare, AtLeast),
+    FilterField(Metric::EarningsPerShare, Below),
+    FilterField(Metric::ReturnOnEquity, Below),
+    FilterField(Metric::ProfitGrowth, Below),
+    FilterField(Metric::RevenueGrowth, Below),
+    FilterField(Metric::EarningsPerShareGrowth, Below),
+    FilterField(Metric::Dividend, Below),
+    FilterField(Metric::DividendGrowth, Below),
+    FilterField(Metric::ReturnOnAssets, AtLeast),
+    FilterField(Metric::ReturnOnAssets, Below),
+    FilterField(Metric::AssetTurnover, AtLeast),
+    FilterField(Metric::AssetTurnover, Below),
+    FilterField(Metric::AssetGrowth, AtLeast),
+    FilterField(Metric::AssetGrowth, Below),
+    FilterField(Metric::DividendPayout, AtLeast),
+    FilterField(Metric::DividendPayout, Below),
+    FilterField(Metric::FiveYearAverageDividend, AtLeast),
+    FilterField(Metric::FiveYearAverageDividend, Below),
+    FilterField(Metric::DividendPerShare, AtLeast),
+    FilterField(Metric::DividendPerShare, Below),
 ];
 
 pub(super) type Thresholds = [Option<f64>; FILTER_FIELDS.len()];
@@ -392,7 +506,7 @@ pub(super) fn published_thresholds(filters: &[crate::store::OfficialFilter]) -> 
             };
             let n: f64 = text.parse().ok()?;
             let index = FILTER_FIELDS.iter().position(|field| {
-                field.0.official_key() == Some(filter.key.as_str()) && (field.1 == Below) == upper
+                field.0.official_key() == filter.key && (field.1 == Below) == upper
             })?;
             let value = n / FILTER_FIELDS[index].0.to_official_unit(1.);
             if !value.is_finite() || result[index].replace(value).is_some() {
@@ -414,7 +528,10 @@ pub(super) fn invalid_range(thresholds: &Thresholds) -> Option<FilterField> {
             continue;
         };
         if fields().any(|(upper, value)| {
-            upper == FilterField(lower.0, Below) && value.is_some_and(|max| max <= min)
+            upper == FilterField(lower.0, Below)
+                && value.is_some_and(|max| {
+                    max < min || (max == min && !(min == 0.0 && lower.0.supports_zero_range()))
+                })
         }) {
             return Some(lower);
         }
@@ -422,6 +539,7 @@ pub(super) fn invalid_range(thresholds: &Thresholds) -> Option<FilterField> {
     None
 }
 
+#[cfg(test)]
 pub(super) fn filter_matches(
     row: &ResultRow<'_>,
     thresholds: &Thresholds,
@@ -507,30 +625,6 @@ impl Strategy {
                     .count()
             })
             .unwrap_or(FilterGroup::Quotes)
-    }
-
-    pub(super) fn overview_metrics(self, thresholds: &Thresholds) -> Vec<Metric> {
-        let mut metrics = vec![Metric::Price, Metric::Change];
-        for metric in self
-            .rules
-            .iter()
-            .map(|(field, _)| field.metric())
-            .chain(
-                FILTER_FIELDS
-                    .iter()
-                    .zip(thresholds)
-                    .filter_map(|(field, value)| value.map(|_| field.metric())),
-            )
-            .chain([Metric::MarketCap, Metric::Pe, Metric::Pb])
-        {
-            if !metrics.contains(&metric) {
-                metrics.push(metric);
-            }
-            if metrics.len() == 5 {
-                break;
-            }
-        }
-        metrics
     }
 }
 
@@ -738,7 +832,7 @@ mod tests {
         let args: Vec<_> = FILTER_FIELDS
             .iter()
             .zip(values)
-            .filter_map(|(f, v)| f.official_filter(v?))
+            .filter_map(|(f, v)| v.map(|value| f.official_filter(value)))
             .collect();
         let body = search_body(ScreenerMarket::Us, &args, &[], &[], 0, 50);
         let result = body["filters"].as_array().unwrap();

@@ -150,7 +150,7 @@ fn screener_opens_preset_and_returns_to_landing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn hong_kong_screener_uses_three_columns_and_opens_shortcut(cx: &mut TestAppContext) {
+fn hong_kong_screener_shows_two_columns_with_quotes_and_opens_shortcut(cx: &mut TestAppContext) {
     use gpui::AppContext as _;
     use gpui_kit::test::TestWindowExt as _;
 
@@ -175,7 +175,35 @@ fn hong_kong_screener_uses_three_columns_and_opens_shortcut(cx: &mut TestAppCont
     });
     let cards = ["scr-preset-gainers", "scr-preset-ytd", "scr-preset-deepseek"]
         .map(|id| view.debug_bounds(id).unwrap());
-    assert!(cards.windows(2).all(|pair| pair[0].top() == pair[1].top() && pair[0].right() <= pair[1].left()));
+    assert_eq!(cards[0].top(), cards[1].top());
+    assert!(cards[0].right() <= cards[1].left());
+    assert!(cards[2].top() >= cards[0].bottom());
+    for distance in [-90., 130.] {
+        let bounds = view.debug_bounds("scr-side-pane").unwrap();
+        let start = gpui::point(bounds.left() - px(2.), bounds.center().y);
+        let end = gpui::point(bounds.left() + px(distance), start.y);
+        view.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
+        view.simulate_mouse_move(end, Some(gpui::MouseButton::Left), Default::default());
+        view.simulate_mouse_move(end, Some(gpui::MouseButton::Left), Default::default());
+        view.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+        view.update(|window, cx| window.render_frame(cx));
+        let moved = view.debug_bounds("scr-side-pane").unwrap().left() - bounds.left();
+        assert!((moved - px(distance)).abs() < px(5.), "drag {distance}, moved {moved:?}");
+    }
+
+    view.update(|window, cx| {
+        screener.update(cx, |view, cx| {
+            let mut layout = view.layout_state(window, cx);
+            let panel = &mut layout.center.children[0].children[0];
+            panel.info = gpui_kit::component::dock::PanelInfo::panel(
+                serde_json::json!({"landing_quote_override": false}),
+            );
+            view.restore_layout(layout);
+            cx.notify();
+        });
+        window.render_frame(cx);
+    });
+    view.run_until_parked();
     view.update(|window, cx| {
         window.click("scr-shortcut", cx);
         window.input("港股低估值", cx);
@@ -409,6 +437,24 @@ fn workspace_layout_survives_reopening(cx: &mut TestAppContext) {
         let watchlist = read_layout(&db, "watchlist/groups");
         assert_eq!(watchlist["dock_area"]["right_dock"]["open"], true);
         assert_eq!(watchlist["dock_area"]["right_dock"]["panel"]["children"][1]["info"]["tabs"]["active_index"], 2);
+        let mut old_watchlist = watchlist;
+        let tabs = old_watchlist["dock_area"]["right_dock"]["panel"]["children"][1]["children"]
+            .as_array_mut().unwrap();
+        for name in ["watchlist-financials", "watchlist-profile"] {
+            assert!(tabs.iter().any(|tab| tab["panel_name"] == name));
+        }
+        assert!(!tabs.iter().any(|tab| tab["panel_name"] == "discussion"));
+        tabs.retain(|tab| tab["panel_name"] != "watchlist-profile");
+        let finance = tabs.remove(tabs.iter().position(|tab| tab["panel_name"] == "watchlist-financials").unwrap());
+        let news = tabs.iter().position(|tab| tab["panel_name"] == "news").unwrap();
+        tabs.insert(news, finance);
+        tabs.insert(0, serde_json::json!({"panel_name":"discussion","children":[],"info":{"panel":null}}));
+        let news = tabs.iter().position(|tab| tab["panel_name"] == "news").unwrap();
+        old_watchlist["dock_area"]["right_dock"]["panel"]["children"][1]["info"]["tabs"]["active_index"] = serde_json::json!(news);
+        db.execute(
+            "UPDATE mainspace_tabs SET value = ?1 WHERE id = 'watchlist/groups'",
+            [old_watchlist.to_string()],
+        ).unwrap();
 
         click(view, "sidebar-nav-Screener");
         click(view, "scr-landing-ctl-toggle");
@@ -424,6 +470,40 @@ fn workspace_layout_survives_reopening(cx: &mut TestAppContext) {
         ).unwrap();
         assert_eq!(ids, 4);
         view.update(|window, _| window.remove_window());
+        // The removed tabs may be in a saved tab group before the selected panel.
+        let mut legacy = read_layout(&db, "stocks");
+        let group = &mut legacy["dock_area"]["right_dock"]["panel"]["children"][1];
+        for name in ["financial-hub", "wiki"] {
+            group["children"].as_array_mut().unwrap().insert(
+                0,
+                serde_json::json!({"panel_name": name, "children": [], "info": {"panel": null}}),
+            );
+        }
+        group["info"]["tabs"]["active_index"] = serde_json::json!(4);
+        fn use_legacy_bottom_tabs(panel: &mut serde_json::Value) {
+            if panel["panel_name"] == "TabPanel" {
+                let children = panel["children"].as_array_mut().unwrap();
+                children.retain(|p| matches!(p["panel_name"].as_str(),
+                    Some("stock-orders-today" | "stock-orders-history")
+                ));
+                for name in ["AlertsPanel", "FlowPanel"] {
+                    children.insert(0, serde_json::json!({"panel_name": name, "children": [], "info": {"panel": null}}));
+                }
+                panel["info"]["tabs"]["active_index"] = serde_json::json!(1);
+                return;
+            }
+            if let Some(children) = panel["children"].as_array_mut() {
+                for child in children {
+                    use_legacy_bottom_tabs(child);
+                }
+            }
+        }
+        assert!(legacy.to_string().contains("stock-orders-today"));
+        use_legacy_bottom_tabs(&mut legacy["dock_area"]["bottom_dock"]["panel"]);
+        db.execute(
+            "UPDATE mainspace_tabs SET value = ?1 WHERE id = 'stocks'",
+            [legacy.to_string()],
+        ).unwrap();
         (saved_width, new_width)
     };
 
@@ -438,10 +518,28 @@ fn workspace_layout_survives_reopening(cx: &mut TestAppContext) {
         let stock = read_layout(&db, "stocks");
         assert_eq!(stock["dock_area"]["right_dock"]["size"], saved_stock_width);
         assert_eq!(stock["dock_area"]["right_dock"]["panel"]["children"][1]["info"]["tabs"]["active_index"], 2);
+        assert!(!stock.to_string().contains("financial-hub"));
+        assert!(!stock.to_string().contains("\"wiki\""));
+        let bottom = stock["dock_area"]["bottom_dock"]["panel"].to_string();
+        assert!(!bottom.contains("FlowPanel") && !bottom.contains("AlertsPanel"));
+        let names = ["stock-trade", "stock-orders-today", "stock-orders-history", "stock-orders-grid", "stock-positions"];
+        let offsets = names.map(|name| bottom.find(name).unwrap());
+        assert!(offsets.windows(2).all(|pair| pair[0] < pair[1]));
         click(view, "sidebar-nav-Watchlist");
         assert!(view.debug_bounds("quote-detail-panel").is_some());
         click(view, "sb-toggle-right-dock");
-        assert_eq!(read_layout(&db, "watchlist/groups")["dock_area"]["right_dock"]["panel"]["children"][1]["info"]["tabs"]["active_index"], 2);
+        let saved = read_layout(&db, "watchlist/groups");
+        let group = &saved["dock_area"]["right_dock"]["panel"]["children"][1];
+        assert_eq!(group["info"]["tabs"]["active_index"], 2);
+        let tabs = group["children"].as_array().unwrap();
+        assert!(!tabs.iter().any(|tab| tab["panel_name"] == "discussion"));
+        let primary = ["quotes", "news", "watchlist-financials", "watchlist-profile"];
+        assert_eq!(tabs.iter().filter_map(|tab| {
+            tab["panel_name"].as_str().filter(|name| primary.contains(name))
+        }).collect::<Vec<_>>(), primary);
+        for name in ["watchlist-financials", "watchlist-profile"] {
+            assert_eq!(tabs.iter().filter(|tab| tab["panel_name"] == name).count(), 1);
+        }
         click(view, "tb-reset-layout");
         let watchlist = read_layout(&db, "watchlist/groups");
         assert_eq!(watchlist["dock_area"]["right_dock"]["open"], true);

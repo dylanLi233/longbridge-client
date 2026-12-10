@@ -138,7 +138,7 @@ impl Render for ConstituentPanel {
                             .outline()
                             .label("重试")
                             .on_click(move |_, _, cx| {
-                                store.update(cx, |store, cx| store.retry_side_panels(cx));
+                                store.update(cx, |store, cx| store.retry_constituents(cx));
                             }),
                     )
                     .into_any_element()

@@ -1,13 +1,7 @@
-//! 个股右侧栏「资讯」面板（官方面板名 `news`）。
-//!
-//! 数据源是 `/v2/social/topics` —— 官方独立的 news 接口
-//! (`/social/security/articles`) 实测恒返回 400，而 topics 的响应本身
-//! 就带 `body`(HTML 正文)、`cover`、`detail_url`，是资讯文章形态。
-//!
-//! 面板只做纯文本渲染，不解析 HTML（正文在数据层就剥好标签了）。
+//! 个股与自选共用的股票资讯面板。
 
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, IconName,
     button::Button,
     dock::{Panel, PanelControl},
     h_flex,
@@ -17,11 +11,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::store::{QuoteStoreEntity, QuoteStoreUiEvent, RemoteData};
+use crate::pages::{data_empty, data_login};
+use crate::store::{QuoteStoreEntity, QuoteStoreUiEvent, RemoteData, STOCK_NEWS_REFRESH, StockNewsArticle};
 
 pub struct NewsPanel {
     store: Entity<QuoteStoreEntity>,
     focus_handle: FocusHandle,
+    refresh_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -41,6 +37,16 @@ impl gpui_kit::base::dock::Panel for NewsPanel {
     fn closable(&self, _: &App) -> bool {
         false
     }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if !active {
+            self.stop_refresh(cx);
+        }
+    }
+
+    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.stop_refresh(cx);
+    }
 }
 
 impl Panel for NewsPanel {
@@ -50,6 +56,19 @@ impl Panel for NewsPanel {
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         "资讯"
+    }
+
+    fn toolbar_buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<Vec<Button>> {
+        Some(vec![
+            Button::new("stock-news-refresh")
+                .icon(IconName::RefreshCw)
+                .accessibility_label("刷新资讯")
+                .tooltip("刷新资讯")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.store
+                        .update(cx, |store, cx| store.load_stock_news(true, cx));
+                })),
+        ])
     }
 
     fn zoom_control(&self, _: &App) -> Option<PanelControl> {
@@ -67,13 +86,15 @@ impl NewsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus_handle = cx.focus_handle();
         let sub = cx.subscribe_in(
             &store,
             window,
-            |_, _, ev: &QuoteStoreUiEvent, _, cx| match ev {
-                QuoteStoreUiEvent::SidePanelsChanged | QuoteStoreUiEvent::SelectionChanged
-                | QuoteStoreUiEvent::SessionChanged => {
+            |this, _, ev: &QuoteStoreUiEvent, _, cx| match ev {
+                QuoteStoreUiEvent::SessionChanged => {
+                    this.stop_refresh(cx);
+                    cx.notify();
+                }
+                QuoteStoreUiEvent::SidePanelsChanged | QuoteStoreUiEvent::SelectionChanged => {
                     cx.notify();
                 }
                 _ => {}
@@ -81,294 +102,171 @@ impl NewsPanel {
         );
         Self {
             store,
-            focus_handle,
+            focus_handle: cx.focus_handle(),
+            refresh_task: None,
             _subscriptions: vec![sub],
         }
     }
-}
 
-/// 秒级时间戳 → `MM-DD HH:MM`（官方资讯列表用相对/短时间）。
-fn short_time(seconds: Option<i64>) -> String {
-    let Some(seconds) = seconds else {
-        return String::new();
-    };
-    let Some(time) = chrono::DateTime::from_timestamp(seconds, 0) else {
-        return String::new();
-    };
-    let offset = chrono::FixedOffset::east_opt(8 * 3600);
-    match offset {
-        Some(offset) => time
-            .naive_utc()
-            .checked_add_offset(offset)
-            .map(|local| local.format("%m-%d %H:%M").to_string())
-            .unwrap_or_default(),
-        None => String::new(),
+    pub(crate) fn stop_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refresh_task.take().is_some() {
+            cx.notify();
+        }
     }
-}
 
-/// 用系统默认浏览器打开链接。
-///
-/// gpui-kit 没有提供打开外链的接口，这里直接调系统命令：
-/// macOS 用 `open`，Linux 用 `xdg-open`，Windows 用 `cmd /C start`。
-fn open_in_browser(url: &str) {
-    let url = url.to_owned();
-    std::thread::spawn(move || {
-        #[cfg(target_os = "macos")]
-        let _ = std::process::Command::new("open").arg(&url).status();
-        #[cfg(target_os = "windows")]
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .status();
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let _ = std::process::Command::new("xdg-open").arg(&url).status();
-    });
+    fn refresh_visible_news(&mut self, cx: &mut Context<Self>) {
+        self.store
+            .update(cx, |store, cx| store.load_stock_news(false, cx));
+        if self.refresh_task.is_some() {
+            return;
+        }
+        let timer = cx.background_executor().clone();
+        self.refresh_task = Some(cx.spawn(async move |panel, cx| {
+            loop {
+                timer.timer(STOCK_NEWS_REFRESH).await;
+                if panel
+                    .update(cx, |this, cx| {
+                        this.store
+                            .update(cx, |store, cx| store.load_stock_news(false, cx));
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
 }
 
 impl Render for NewsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
-        let symbol = store.selected_symbol().to_owned();
         if !store.logged_in() {
-            return crate::pages::data_login(cx).into_any_element();
+            return data_login(cx).into_any_element();
         }
-        if matches!(store.topics(), RemoteData::Idle | RemoteData::LoginRequired) && !symbol.is_empty() {
-            let store = self.store.clone();
-            cx.defer(move |cx| store.update(cx, |store, cx| store.load_stock_topics(false, cx)));
+        if store.selected_symbol().is_empty() {
+            return data_empty("请选择标的", cx).into_any_element();
         }
-        let mono = cx.theme().mono_font_family.clone();
 
-        let body = match self.store.read(cx).topics() {
-            RemoteData::Idle | RemoteData::Loading => v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
+        if self.refresh_task.is_none() || store.stock_news_due(cx) {
+            let panel = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = panel.update(cx, |this, cx| this.refresh_visible_news(cx));
+            });
+        }
+        let store = self.store.read(cx);
+        let body = match store.stock_news() {
+            RemoteData::Ready(Ok(news)) if news.articles().is_empty() => {
+                data_empty("暂无相关资讯", cx).into_any_element()
+            }
+            RemoteData::Ready(Ok(news)) => v_flex()
+                .id("stock-news-articles")
+                .size_full()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .children(news.articles().iter().enumerate().map(|(index, article)| {
+                    render_news_article(article, index, false, cx)
+                }))
+                .into_any_element(),
+            RemoteData::Ready(Err(error)) => data_empty("资讯加载失败", cx)
                 .child(
                     div()
+                        .max_w_full()
+                        .px_3()
                         .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("正在加载资讯…"),
+                        .whitespace_normal()
+                        .child(error.to_owned()),
                 )
                 .into_any_element(),
-            RemoteData::LoginRequired => v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("登录后可查看资讯"),
-                )
-                .into_any_element(),
-            state @ (RemoteData::Failed | RemoteData::Ready(Err(_))) => {
-                let error = match state {
-                    RemoteData::Ready(Err(error)) => error.as_str(),
-                    _ => "资讯连接已断开",
-                };
-                let store = self.store.clone();
-                v_flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .px_3()
-                            .whitespace_normal()
-                            .text_color(cx.theme().danger)
-                            .child(format!("资讯加载失败：{error}")),
-                    )
-                    .child(
-                        Button::new("news-retry")
-                            .xsmall()
-                            .outline()
-                            .label("重试")
-                            .on_click(move |_, _, cx| {
-                                store.update(cx, |store, cx| store.load_stock_topics(true, cx));
-                            }),
-                    )
-                    .into_any_element()
-            }
-            RemoteData::Ready(Ok(parsed)) => {
-                if parsed.items.is_empty() {
-                    v_flex()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("暂无与该标的关联的社区资讯"),
-                        )
-                        .into_any_element()
-                } else {
-                    let total = parsed.total;
-                    v_flex()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(
-                            // 顶部统计条：官方资讯页也会给出「共 N 篇」的规模感
-                            h_flex()
-                                .w_full()
-                                .flex_shrink_0()
-                                .px_3()
-                                .py_1p5()
-                                .justify_between()
-                                .items_center()
-                                .border_b_1()
-                                .border_color(cx.theme().border)
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("社区资讯"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_family(mono.clone())
-                                        .text_color(cx.theme().muted_foreground.opacity(0.8))
-                                        .child(format!("共 {total} 篇")),
-                                ),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_h_0()
-                                .w_full()
-                                .overflow_y_scrollbar()
-                                .children(parsed.items.iter().enumerate().map(|(ix, topic)| {
-                                    let summary = if topic.body_len > 110 {
-                                        format!(
-                                            "{}…",
-                                            topic.text.chars().take(110).collect::<String>()
-                                        )
-                                    } else {
-                                        topic.text.clone()
-                                    };
-                                    // 关联标的直接取 counter_id 的末段，官方也是这么显示的
-                                    let symbols: Vec<String> = topic
-                                        .counter_ids
-                                        .iter()
-                                        .take(3)
-                                        .map(|id| {
-                                            id.rsplit('/').next().unwrap_or(id).to_owned()
-                                        })
-                                        .collect();
-                                    let url = topic.detail_url.clone();
-                                    v_flex()
-                                        .id(ElementId::Name(SharedString::from(format!(
-                                            "news-{symbol}-{ix}"
-                                        ))))
-                                        .debug_selector(|| "stock-news-item".into())
-                                        .w_full()
-                                        .px_3()
-                                        .py_2()
-                                        .gap_1()
-                                        .border_b_1()
-                                        .border_color(cx.theme().border.opacity(0.5))
-                                        .when(url.is_some(), |card| {
-                                            card.cursor_pointer()
-                                                .hover(|style| {
-                                                    style.bg(cx.theme().secondary.opacity(0.4))
-                                                })
-                                                .on_click(move |_, _, _| {
-                                                    if let Some(url) = url.as_deref() {
-                                                        open_in_browser(url);
-                                                    }
-                                                })
-                                        })
-                                        .when_some(topic.title.clone(), |card, title| {
-                                            card.child(
-                                                div()
-                                                    .w_full()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(title),
-                                            )
-                                        })
-                                        .when(!summary.is_empty(), |card| {
-                                            card.child(
-                                                div()
-                                                    .w_full()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(summary),
-                                            )
-                                        })
-                                        .when(!symbols.is_empty(), |card| {
-                                            card.child(
-                                                h_flex()
-                                                    .w_full()
-                                                    .gap_1()
-                                                    .flex_wrap()
-                                                    .children(symbols.into_iter().map(|sym| {
-                                                        div()
-                                                            .px_1p5()
-                                                            .rounded(cx.theme().radius)
-                                                            .bg(cx
-                                                                .theme()
-                                                                .secondary
-                                                                .opacity(0.6))
-                                                            .text_xs()
-                                                            .font_family(mono.clone())
-                                                            .text_color(cx.theme().primary)
-                                                            .child(sym)
-                                                    })),
-                                            )
-                                        })
-                                        .when_some(
-                                            topic
-                                                .hashtags
-                                                .first()
-                                                .map(|tag| {
-                                                    tag.label
-                                                        .clone()
-                                                        .unwrap_or_else(|| tag.name.clone())
-                                                }),
-                                            |card, tag| {
-                                                card.child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(
-                                                            cx.theme().muted_foreground.opacity(0.7),
-                                                        )
-                                                        .child(format!("# {tag}")),
-                                                )
-                                            },
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .w_full()
-                                                .gap_2()
-                                                .items_center()
-                                                .text_xs()
-                                                .font_family(mono.clone())
-                                                .text_color(cx.theme().muted_foreground.opacity(0.8))
-                                                .child(short_time(topic.created_at))
-                                                .when(topic.comments_count > 0, |row| {
-                                                    row.child(format!(
-                                                        "{} 条评论",
-                                                        topic.comments_count
-                                                    ))
-                                                }),
-                                        )
-                                })),
-                        )
-                        .into_any_element()
-                }
-            }
+            RemoteData::Failed => data_empty("资讯加载失败", cx).into_any_element(),
+            _ => data_empty("正在加载资讯…", cx).into_any_element(),
         };
-
         v_flex()
             .size_full()
-            .bg(cx.theme().background)
-            .overflow_hidden()
-            .child(body)
+            .min_h_0()
+            .when_some(store.stock_news_refresh_error(), |panel, error| {
+                panel.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("资讯刷新失败 · {error}")),
+                )
+            })
+            .child(div().flex_1().min_h_0().w_full().child(body))
             .into_any_element()
+    }
+}
+
+pub(crate) fn render_news_article(
+    article: &StockNewsArticle,
+    index: usize,
+    compact: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let url = article.url().map(str::to_owned);
+    v_flex()
+        .id(("stock-news-item", index))
+        .test_support()
+        .role(if url.is_some() {
+            Role::Link
+        } else {
+            Role::ListItem
+        })
+        .aria_label(article.title.clone())
+        .debug_selector(|| "stock-news-item".into())
+        .w_full()
+        .flex_shrink_0()
+        .px_3()
+        .py_2()
+        .gap_1()
+        .border_b_1()
+        .border_color(cx.theme().border.opacity(0.5))
+        .when_some(url, |row, url| {
+            row.cursor_pointer()
+                .hover(|style| style.bg(cx.theme().list_hover))
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        })
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .when(compact, |title| title.truncate())
+                .when(!compact, |title| title.whitespace_normal())
+                .child(article.title.clone()),
+        )
+        .child(
+            h_flex()
+                .gap_3()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(article.source().unwrap_or("").to_owned()),
+                )
+                .child(
+                    div().flex_shrink_0().child(news_time(article.published_at)),
+                ),
+        )
+}
+
+fn news_time(timestamp: Option<i64>) -> String {
+    let Some(time) = timestamp.and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+    else {
+        return String::new();
+    };
+    let age = chrono::Utc::now().timestamp() - time.timestamp();
+    match age {
+        0..=59 => "刚刚".to_owned(),
+        60..=3_599 => format!("{} 分钟前", age / 60),
+        3_600..=86_399 => format!("{} 小时前", age / 3_600),
+        _ => time
+            .with_timezone(&chrono::Local)
+            .format("%m-%d %H:%M")
+            .to_string(),
     }
 }

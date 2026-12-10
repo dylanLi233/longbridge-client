@@ -86,6 +86,127 @@ async fn json_reply(mut stream: tokio::net::TcpStream, body: Value) {
 }
 
 #[tokio::test]
+async fn order_reader_scopes_both_requests_to_the_stock() {
+    use crate::{OrderQuery, OrderReader};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let reader = OrderReader::with_origin("read-only-test".into(), origin).unwrap();
+    let server = async {
+        for (period, query) in [
+            ("today", OrderQuery::Today),
+            ("history", OrderQuery::History { days: 30 }),
+        ] {
+            let (stream, head, body) = read_request(&listener).await;
+            let target = head.lines().next().unwrap().split_whitespace().nth(1).unwrap();
+            let url = Url::parse(&format!("https://example.test{target}")).unwrap();
+            assert!(head.starts_with("GET "));
+            assert!(head.contains("authorization: Bearer read-only-test"));
+            assert!(body.is_null());
+            assert_eq!(url.path(), format!("/v1/trade/order/{period}"));
+            let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
+            assert_eq!(params["symbol"], "AAPL.US");
+            match query {
+                OrderQuery::Today => assert_eq!(params.len(), 1),
+                OrderQuery::History { days } => {
+                    let start: u64 = params["start_at"].parse().unwrap();
+                    let end: u64 = params["end_at"].parse().unwrap();
+                    assert_eq!(end - start, u64::from(days) * 86_400);
+                }
+            }
+            let row = |id, symbol, time| json!({
+                "order_id":id, "symbol":symbol, "stock_name":"Synthetic",
+                "status":"FilledStatus", "side":"Buy", "order_type":"LO", "quantity":"1",
+                "price":"123.45", "executed_quantity":"1", "executed_price":"123.45",
+                "currency":"USD", "time_in_force":"Day", "submitted_at":time
+            });
+            json_reply(stream, json!({"code":0,"data":{
+                "orders":[row("older", "AAPL.US", "1"), row("other", "MSFT.US", "3"), row("latest", "AAPL.US", "2")],
+                "has_more":period == "history"
+            }})).await;
+        }
+    };
+    let check = async {
+        assert!(reader.orders(OrderQuery::Today, "IX/US/.SPX").await.is_err());
+        let today = reader.orders(OrderQuery::Today, "US/AAPL").await.unwrap();
+        assert_eq!(today.orders.iter().map(|order| order.order_id.as_str()).collect::<Vec<_>>(), ["latest", "older"]);
+        assert!(!today.has_more);
+        let history = reader.orders(OrderQuery::History { days: 30 }, "ST/US/AAPL").await.unwrap();
+        assert_eq!(history.orders.len(), 2);
+        assert!(history.has_more);
+    };
+    timeout(Duration::from_secs(5), async { tokio::join!(server, check) }).await.unwrap();
+}
+
+#[tokio::test]
+async fn grid_order_reader_scopes_the_page_to_the_stock() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let reader = crate::OrderReader::with_origin("grid-test".into(), origin).unwrap();
+    let server = async {
+        let (stream, head, body) = read_request(&listener).await;
+        assert!(head.starts_with("GET /v1/gridtrading/list?symbol=700.HK&page=2&limit=50 HTTP/"));
+        assert!(head.contains("authorization: Bearer grid-test"));
+        assert!(body.is_null());
+        let row = |id, symbol| json!({
+            "order_id":id, "symbol":symbol, "stock_name":"示例股票",
+            "status":"Performing", "grid_status":"Performing", "current_base_price":"300",
+            "lower_limit_price":"240", "upper_limit_price":"360", "trigger_times":3,
+            "total_profit_balance":"1250", "settlement_currency":"HKD"
+        });
+        json_reply(stream, json!({"code":0,"data":{
+            "grid_order":[row("test-2", "700.HK"), row("other", "AAPL.US")],
+            "has_more":true,
+        }})).await;
+    };
+    let check = async {
+        assert!(reader.grid_orders("00700.HK", 0).await.is_err());
+        let batch = reader.grid_orders("00700.HK", 2).await.unwrap();
+        assert_eq!(batch.orders.len(), 1);
+        assert_eq!(batch.orders[0].order_id, "test-2");
+        assert!(batch.has_more);
+    };
+    timeout(Duration::from_secs(5), async { tokio::join!(server, check) }).await.unwrap();
+}
+
+#[tokio::test]
+async fn pre_market_trades_use_the_session_filter_and_keep_reported_venues() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let credentials = Credentials::new(synthetic_token(now() + 3600), String::new(), String::new()).unwrap();
+    let client = local_client(listener.local_addr().unwrap(), Some(credentials));
+    let server = async {
+        let (stream, head, _) = read_request_bytes(&listener).await;
+        let mut request = head.lines().next().unwrap().split_whitespace();
+        assert_eq!(request.next(), Some("GET"));
+        let url = Url::parse(&format!("http://local{}", request.next().unwrap())).unwrap();
+        assert_eq!(url.path(), "/v1/quote/trades");
+        let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(query["counter_id"], "ST/US/AAPL");
+        assert_eq!(query["count"], "3");
+        assert_eq!(query["trade_type"], "1");
+        let row = |exchange_id, timestamp| json!({
+            "price": "347.485", "amount": "1", "timestamp": timestamp,
+            "trade_type": "I", "direction": 2, "trade_session": 1, "exchange_id": exchange_id,
+        });
+        json_reply(stream, json!({"code": 0, "data": {
+            "display_exchange": true,
+            "trades": [row(999, "1796639279"), row(10, "1796639280"), row(12, "1796639281")],
+        }})).await;
+    };
+    let check = async {
+        let rows = client.pre_market_trades("US/AAPL", 3).await.unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].trade.trade_session, 1);
+        assert_eq!(rows[0].trade.direction, 2);
+        assert_eq!(rows[0].exchange_name(), Some("FINRA"));
+        assert_eq!(rows[1].exchange_name(), Some("NASDAQ"));
+        assert_eq!(rows[2].exchange_id, Some(999));
+        assert_eq!(rows[2].exchange_name(), None);
+    };
+    timeout(Duration::from_secs(5), async { tokio::join!(server, check) }).await.unwrap();
+}
+
+#[tokio::test]
 async fn social_reads_use_the_session_and_forward_queries() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let token = synthetic_token(now() + 3600);

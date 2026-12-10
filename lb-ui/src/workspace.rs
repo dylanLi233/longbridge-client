@@ -6,7 +6,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     dock::{DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, ToggleZoom, panel_handle},
     h_flex,
-    menu::DropdownMenu as _,
+    menu::{DropdownMenu as _, PopupMenuItem},
     status_bar::StatusBar,
     v_flex,
 };
@@ -22,8 +22,11 @@ use crate::{
         ScreenerViewEvent, SettingsView, TilesView, TilesViewEvent,
     },
     panels::{
-        AlertsPanel, ChartPanel, ConstituentPanel, DepthPanel, DiscussionPanel, FinancialHubPanel,
-        FlowPanel, NewsPanel, QuoteDetailPanel, StockDetailTab, WatchlistPanel, WikiPanel,
+        AlertsPanel, ChartPanel, ConstituentPanel, DepthPanel, DiscussionPanel,
+        FlowPanel, NewsPanel, QuoteDetailPanel, StockDetailTab, WatchlistPanel,
+        stock_account::{StockAccountPanel, StockAccountTab},
+        stock_orders::{OrderTab, StockOrdersPanel},
+        watchlist_research::{ResearchKind, WatchlistResearchPanel},
     },
     prefs::{AppPrefs, change_color, format_change_percent, parse_change_percent},
     store::{QuoteStoreEntity, QuoteStoreUiEvent, ScanState},
@@ -115,22 +118,19 @@ pub struct LbWorkspace {
     full_watchlist_panel: Entity<WatchlistPanel>,
     chart_panel: Entity<ChartPanel>,
     depth_panel: Entity<DepthPanel>,
-    flow_panel: Entity<FlowPanel>,
-    alerts_panel: Entity<AlertsPanel>,
+    stock_account_panels: [Entity<StockAccountPanel>; 2],
+    stock_order_panels: [Entity<StockOrdersPanel>; 3],
     quote_detail_panel: Entity<QuoteDetailPanel>,
     constituent_panel: Entity<ConstituentPanel>,
     news_panel: Entity<NewsPanel>,
     discussion_panel: Entity<DiscussionPanel>,
-    financial_hub_panel: Entity<FinancialHubPanel>,
-    wiki_panel: Entity<WikiPanel>,
     /// 自选页专属面板（PanelId 来自 entity_id，同一实体不能挂两个 DockArea）
     watchlist_depth_panel: Entity<DepthPanel>,
     watchlist_quote_detail_panel: Entity<QuoteDetailPanel>,
     watchlist_constituent_panel: Entity<ConstituentPanel>,
     watchlist_news_panel: Entity<NewsPanel>,
-    watchlist_discussion_panel: Entity<DiscussionPanel>,
-    watchlist_financial_hub_panel: Entity<FinancialHubPanel>,
-    watchlist_wiki_panel: Entity<WikiPanel>,
+    watchlist_financial_panel: Entity<WatchlistResearchPanel>,
+    watchlist_profile_panel: Entity<WatchlistResearchPanel>,
     market_view: Entity<MarketView>,
     tiles_view: Entity<TilesView>,
     assets_view: Entity<AssetsView>,
@@ -167,8 +167,7 @@ impl LbWorkspace {
         let levels = depth.as_deref().map_or_else(|| detail.depth(), Clone::clone);
         let depth_count = levels.bids.len() + levels.asks.len();
         let trades = self.depth_panel.read(cx).recent_trade_count()?;
-        (self.chart_panel.read(cx).intraday_loaded()
-            && self.flow_panel.read(cx).has_response(store.selected_symbol()))
+        self.chart_panel.read(cx).intraday_loaded()
             .then_some((depth_count, trades))
     }
 
@@ -207,31 +206,32 @@ impl LbWorkspace {
             WATCHLIST_DOCK_ID, Some(LayoutPage::Watchlist.version()), window, cx,
         );
 
-        let watchlist_panel = cx.new(|cx| WatchlistPanel::new(store.clone(), window, cx));
-        let full_watchlist_panel = cx.new(|cx| WatchlistPanel::new(store.clone(), window, cx));
+        let watchlist_panel = cx.new(|cx| WatchlistPanel::new(store.clone(), false, window, cx));
+        let full_watchlist_panel = cx.new(|cx| WatchlistPanel::new(store.clone(), true, window, cx));
         let chart_panel = cx.new(|cx| ChartPanel::new(store.clone(), window, cx));
         let depth_panel = cx.new(|cx| DepthPanel::new(store.clone(), window, cx));
-        let flow_panel = cx.new(|cx| FlowPanel::new(store.clone(), window, cx));
-        let alerts_panel = cx.new(|cx| AlertsPanel::new(store.clone(), window, cx));
+        let stock_account_panels = [StockAccountTab::Trade, StockAccountTab::Positions].map(|tab| {
+            cx.new(|cx| StockAccountPanel::new(store.clone(), tab, cx))
+        });
+        let stock_order_panels = [OrderTab::Today, OrderTab::History, OrderTab::Grid].map(|tab| {
+            cx.new(|cx| StockOrdersPanel::new(store.clone(), tab, window, cx))
+        });
         // 官方个股页右侧五个面板：行情详情 / 成分股 / 报价(盘口) / 资讯 / 讨论
         let quote_detail_panel = cx.new(|cx| QuoteDetailPanel::new(store.clone(), window, cx));
         let constituent_panel = cx.new(|cx| ConstituentPanel::new(store.clone(), window, cx));
         let news_panel = cx.new(|cx| NewsPanel::new(store.clone(), window, cx));
         let discussion_panel = cx.new(|cx| DiscussionPanel::new(store.clone(), window, cx));
-        let financial_hub_panel = cx.new(|cx| FinancialHubPanel::new(store.clone(), window, cx));
-        let wiki_panel = cx.new(|cx| WikiPanel::new(store.clone(), window, cx));
         // 自选页右 dock 专属面板（同一实体不能挂两个 DockArea）
-        let watchlist_depth_panel = cx.new(|cx| DepthPanel::new(store.clone(), window, cx));
+        let watchlist_depth_panel = cx.new(|cx| DepthPanel::new(store.clone(), window, cx).for_watchlist());
         let watchlist_quote_detail_panel =
             cx.new(|cx| QuoteDetailPanel::new(store.clone(), window, cx));
         let watchlist_constituent_panel =
             cx.new(|cx| ConstituentPanel::new(store.clone(), window, cx));
         let watchlist_news_panel = cx.new(|cx| NewsPanel::new(store.clone(), window, cx));
-        let watchlist_discussion_panel =
-            cx.new(|cx| DiscussionPanel::new(store.clone(), window, cx));
-        let watchlist_financial_hub_panel =
-            cx.new(|cx| FinancialHubPanel::new(store.clone(), window, cx));
-        let watchlist_wiki_panel = cx.new(|cx| WikiPanel::new(store.clone(), window, cx));
+        let watchlist_financial_panel =
+            cx.new(|cx| WatchlistResearchPanel::new(store.clone(), ResearchKind::Financials, window, cx));
+        let watchlist_profile_panel =
+            cx.new(|cx| WatchlistResearchPanel::new(store.clone(), ResearchKind::Profile, window, cx));
         let market_view = cx.new(|cx| MarketView::new(store.clone(), window, cx));
         let tiles_view = cx.new(|cx| TilesView::new(store.clone(), window, cx));
         store.update(cx, |store, cx| {
@@ -250,14 +250,12 @@ impl LbWorkspace {
             &watchlist_panel,
             &chart_panel,
             &depth_panel,
-            &flow_panel,
-            &alerts_panel,
+            &stock_account_panels,
+            &stock_order_panels,
             &quote_detail_panel,
             &constituent_panel,
             &news_panel,
             &discussion_panel,
-            &financial_hub_panel,
-            &wiki_panel,
             window,
             cx,
         );
@@ -268,9 +266,8 @@ impl LbWorkspace {
             &watchlist_quote_detail_panel,
             &watchlist_constituent_panel,
             &watchlist_news_panel,
-            &watchlist_discussion_panel,
-            &watchlist_financial_hub_panel,
-            &watchlist_wiki_panel,
+            &watchlist_financial_panel,
+            &watchlist_profile_panel,
             window,
             cx,
         );
@@ -289,7 +286,7 @@ impl LbWorkspace {
                 (LayoutPage::Watchlist, &watchlist_dock_area),
             ] {
                 if let Some(state) = store.restore(page)
-                    && let Err(error) = restore_dock(dock, state, window, cx)
+                    && let Err(error) = restore_dock(page, dock, state, window, cx)
                 {
                     eprintln!("[layout] 无法应用保存的布局，将使用默认布局: {error:#}");
                 }
@@ -339,7 +336,7 @@ impl LbWorkspace {
                         this.load_active_section(cx);
                         store.update(cx, QuoteStoreEntity::load_market_overview);
                         // 登录前右栏面板缓存被标成 LoginRequired（构造首帧即请求），
-                        // 这里清掉让财务中心 / 全景 / 成分股 / 资讯自动重拉。
+                        // 清除登录前的状态，让成分股和资讯重新加载。
                         store.update(cx, QuoteStoreEntity::resume_side_panels);
                     }
                     cx.notify();
@@ -456,21 +453,18 @@ impl LbWorkspace {
             full_watchlist_panel,
             chart_panel,
             depth_panel,
-            flow_panel,
-            alerts_panel,
+            stock_account_panels,
+            stock_order_panels,
             quote_detail_panel,
             constituent_panel,
             news_panel,
             discussion_panel,
-            financial_hub_panel,
-            wiki_panel,
             watchlist_depth_panel,
             watchlist_quote_detail_panel,
             watchlist_constituent_panel,
             watchlist_news_panel,
-            watchlist_discussion_panel,
-            watchlist_financial_hub_panel,
-            watchlist_wiki_panel,
+            watchlist_financial_panel,
+            watchlist_profile_panel,
             market_view,
             tiles_view,
             assets_view,
@@ -489,14 +483,12 @@ impl LbWorkspace {
         watchlist_panel: &Entity<WatchlistPanel>,
         chart_panel: &Entity<ChartPanel>,
         depth_panel: &Entity<DepthPanel>,
-        flow_panel: &Entity<FlowPanel>,
-        alerts_panel: &Entity<AlertsPanel>,
+        account_panels: &[Entity<StockAccountPanel>; 2],
+        order_panels: &[Entity<StockOrdersPanel>; 3],
         quote_detail_panel: &Entity<QuoteDetailPanel>,
         constituent_panel: &Entity<ConstituentPanel>,
         news_panel: &Entity<NewsPanel>,
         discussion_panel: &Entity<DiscussionPanel>,
-        financial_hub_panel: &Entity<FinancialHubPanel>,
-        wiki_panel: &Entity<WikiPanel>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -507,9 +499,7 @@ impl LbWorkspace {
             .panel_view(panel_handle(depth_panel.clone()), cx)
             .panel_view(panel_handle(news_panel.clone()), cx)
             .panel_view(panel_handle(discussion_panel.clone()), cx)
-            .panel_view(panel_handle(constituent_panel.clone()), cx)
-            .panel_view(panel_handle(financial_hub_panel.clone()), cx)
-            .panel_view(panel_handle(wiki_panel.clone()), cx);
+            .panel_view(panel_handle(constituent_panel.clone()), cx);
         let viewport = window.viewport_size();
         let right = DockLayout::v_split()
             .child(
@@ -518,8 +508,11 @@ impl LbWorkspace {
             )
             .child(right_bottom, None);
         let bottom = DockLayout::tabs()
-            .panel_view(panel_handle(flow_panel.clone()), cx)
-            .panel_view(panel_handle(alerts_panel.clone()), cx);
+            .panel_view(panel_handle(account_panels[0].clone()), cx)
+            .panel_view(panel_handle(order_panels[0].clone()), cx)
+            .panel_view(panel_handle(order_panels[1].clone()), cx)
+            .panel_view(panel_handle(order_panels[2].clone()), cx)
+            .panel_view(panel_handle(account_panels[1].clone()), cx);
 
         // 小窗口先给图表让出空间，宽窗口再展开右侧报价和成交列。
         let right_width = px(660.)
@@ -583,9 +576,8 @@ impl LbWorkspace {
         quote_detail_panel: &Entity<QuoteDetailPanel>,
         constituent_panel: &Entity<ConstituentPanel>,
         news_panel: &Entity<NewsPanel>,
-        discussion_panel: &Entity<DiscussionPanel>,
-        financial_hub_panel: &Entity<FinancialHubPanel>,
-        wiki_panel: &Entity<WikiPanel>,
+        financial_panel: &Entity<WatchlistResearchPanel>,
+        profile_panel: &Entity<WatchlistResearchPanel>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -594,9 +586,8 @@ impl LbWorkspace {
             .panel_view(panel_handle(depth_panel.clone()), cx)
             .panel_view(panel_handle(constituent_panel.clone()), cx)
             .panel_view(panel_handle(news_panel.clone()), cx)
-            .panel_view(panel_handle(discussion_panel.clone()), cx)
-            .panel_view(panel_handle(financial_hub_panel.clone()), cx)
-            .panel_view(panel_handle(wiki_panel.clone()), cx);
+            .panel_view(panel_handle(financial_panel.clone()), cx)
+            .panel_view(panel_handle(profile_panel.clone()), cx);
         let viewport = window.viewport_size();
         let right = DockLayout::v_split()
             .child(
@@ -793,7 +784,7 @@ impl LbWorkspace {
 
     fn on_focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_nav != NavSection::Stock && self.active_nav != NavSection::Watchlist {
-            self.active_nav = NavSection::Stock;
+            self.set_active_nav(NavSection::Stock, cx);
             cx.notify();
         }
         let target = if self.active_nav == NavSection::Watchlist {
@@ -841,6 +832,21 @@ impl LbWorkspace {
         self.nav_history.truncate(10);
     }
 
+    fn set_active_nav(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        if self.active_nav == section {
+            return;
+        }
+        let news = match self.active_nav {
+            NavSection::Stock => Some(&self.news_panel),
+            NavSection::Watchlist => Some(&self.watchlist_news_panel),
+            _ => None,
+        };
+        if let Some(news) = news {
+            news.update(cx, NewsPanel::stop_refresh);
+        }
+        self.active_nav = section;
+    }
+
     fn activate_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
         if self.active_nav == NavSection::Screener && section != NavSection::Screener {
             self.screener_view.update(cx, |view, cx| view.stop_preview(cx));
@@ -848,7 +854,7 @@ impl LbWorkspace {
         if self.active_nav == NavSection::Tiles || section == NavSection::Tiles {
             self.tiles_view.update(cx, |view, cx| view.set_active(section == NavSection::Tiles, cx));
         }
-        self.active_nav = section;
+        self.set_active_nav(section, cx);
         self.record_history(section);
         self.load_active_section(cx);
         cx.notify();
@@ -871,6 +877,7 @@ impl LbWorkspace {
                     .update(cx, |view, cx| view.load_trade_analysis(cx));
             }
             NavSection::Quant => self.store.update(cx, |store, cx| store.load_quant(cx)),
+            NavSection::Screener => self.screener_view.update(cx, |view, cx| view.refresh_landing_strategies(cx)),
             _ => {}
         }
     }
@@ -920,14 +927,12 @@ impl LbWorkspace {
                 &self.watchlist_panel,
                 &self.chart_panel,
                 &self.depth_panel,
-                &self.flow_panel,
-                &self.alerts_panel,
+                &self.stock_account_panels,
+                &self.stock_order_panels,
                 &self.quote_detail_panel,
                 &self.constituent_panel,
                 &self.news_panel,
                 &self.discussion_panel,
-                &self.financial_hub_panel,
-                &self.wiki_panel,
                 window,
                 cx,
             ),
@@ -938,9 +943,8 @@ impl LbWorkspace {
                 &self.watchlist_quote_detail_panel,
                 &self.watchlist_constituent_panel,
                 &self.watchlist_news_panel,
-                &self.watchlist_discussion_panel,
-                &self.watchlist_financial_hub_panel,
-                &self.watchlist_wiki_panel,
+                &self.watchlist_financial_panel,
+                &self.watchlist_profile_panel,
                 window,
                 cx,
             ),
@@ -1290,6 +1294,7 @@ impl LbWorkspace {
             });
         let mut bar = StatusBar::new().left(picker);
         if self.active_nav == NavSection::Stock {
+            let stock_store = self.store.clone();
             bar = bar
                 .left(
                     Button::new("sb-toggle-left-dock")
@@ -1308,13 +1313,33 @@ impl LbWorkspace {
                         .ghost()
                         .xsmall()
                         .icon(IconName::PanelBottom)
-                        .tooltip("折叠/展开市场异动")
+                        .accessibility_label("折叠或展开交易栏")
+                        .tooltip("折叠或展开交易栏")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.dock_area.update(cx, |area, cx| {
                                 area.toggle_dock(DockPlacement::Bottom, window, cx);
                             });
                         })),
-                );
+                )
+                .left(Button::new("stock-quote-tools").ghost().xsmall().label("行情工具")
+                    .dropdown_menu(move |menu, _, _| {
+                        let flow_store = stock_store.clone();
+                        let alerts_store = stock_store.clone();
+                        menu.item(PopupMenuItem::new("资金流向").on_click(move |_, window, cx| {
+                            let panel = cx.new(|cx| FlowPanel::new(flow_store.clone(), window, cx));
+                            window.open_dialog(cx, move |dialog, _, _| {
+                                dialog.title("资金流向").width(px(620.))
+                                    .child(div().h(px(380.)).child(panel.clone()))
+                            });
+                        }))
+                        .item(PopupMenuItem::new("市场异动").on_click(move |_, window, cx| {
+                            let panel = cx.new(|cx| AlertsPanel::new(alerts_store.clone(), window, cx));
+                            window.open_dialog(cx, move |dialog, _, _| {
+                                dialog.title("市场异动").width(px(680.))
+                                    .child(div().h(px(420.)).child(panel.clone()))
+                            });
+                        }))
+                    }));
         }
         let quote_dock = match self.active_nav {
             NavSection::Stock => Some(self.dock_area.clone()),
@@ -1358,7 +1383,7 @@ impl LbWorkspace {
                         this.store.update(cx, |store, cx| {
                             store.select_symbol(target_sym.clone(), cx);
                         });
-                        this.active_nav = NavSection::Stock;
+                        this.set_active_nav(NavSection::Stock, cx);
                         cx.notify();
                     }))
                     .child(

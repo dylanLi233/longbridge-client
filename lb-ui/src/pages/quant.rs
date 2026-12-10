@@ -8,9 +8,12 @@ use anyhow::Context as _;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    calendar::Date,
+    date_picker::{DatePicker, DatePickerEvent, DatePickerState},
     h_flex,
-    input::{Editor, EditorState, Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
     menu::DropdownMenu as _,
+    resizable::{ResizableState, h_resizable, resizable_panel},
     scroll::ScrollableElement as _,
     searchable_list::SearchableListItem,
     select::{Select, SelectEvent, SelectState},
@@ -18,6 +21,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use jiff::ToSpan as _;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -186,6 +190,7 @@ struct BacktestTrade {
     direction: SignalDirection,
     price: f64,
     qty: u64,
+    commission: f64,
     pnl: Option<f64>,
 }
 
@@ -503,6 +508,24 @@ fn save_scripts(path: &Path, docs: &[ScriptDoc]) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PositionMode {
+    Default,
+    Fraction,
+    Shares,
+}
+
+const RECENT_BACKTEST_RANGES: [(i64, &str); 3] = [
+    (3, "近 3 个月"),
+    (12, "近 1 年"),
+    (36, "近 3 年"),
+];
+
+fn recent_backtest_dates(months: i64) -> (jiff::civil::Date, jiff::civil::Date) {
+    let end = jiff::ZonedDateTime::now().date();
+    (end - months.months(), end)
+}
+
 pub struct QuantView {
     store: Entity<QuoteStoreEntity>,
     mode: QuantMode,
@@ -511,6 +534,7 @@ pub struct QuantView {
     open_tabs: Vec<usize>,
     active_doc: usize,
     left_pane_open: bool,
+    editor_split: Entity<ResizableState>,
     indicators_expanded: bool,
     strategies_expanded: bool,
     settings_expanded: bool,
@@ -521,7 +545,11 @@ pub struct QuantView {
     active_backtest: Option<String>,
     report_tab: ReportTab,
     bt_symbol_input: Entity<InputState>,
-    bt_range_index: usize,
+    bt_dates: Entity<DatePickerState>,
+    bt_recent_months: Option<i64>,
+    bt_position_mode: PositionMode,
+    bt_share_input: Entity<InputState>,
+    bt_fee_input: Entity<InputState>,
     bt_task: Option<Task<()>>,
     bt_error: Option<String>,
     // 信号提醒模式状态
@@ -534,7 +562,7 @@ pub struct QuantView {
     code_editor: Entity<EditorState>,
     name_input: Entity<InputState>,
     short_input: Entity<InputState>,
-    desc_input: Entity<InputState>,
+    desc_input: Entity<TextareaState>,
     cash_input: Entity<InputState>,
     slippage_input: Entity<InputState>,
     position_input: Entity<InputState>,
@@ -552,7 +580,11 @@ impl QuantView {
         let scripts_path = scripts_path();
         let docs = load_scripts(scripts_path.as_deref().ok());
 
-        let code_editor = cx.new(|cx| EditorState::new(window, cx).default_value(BOLL_CODE));
+        let code_editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .soft_wrap(false)
+                .default_value(BOLL_CODE)
+        });
         let name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value("布林带 BOLL")
@@ -563,8 +595,7 @@ impl QuantView {
                 .default_value("布林带 BOLL")
                 .placeholder("指标缩写")
         });
-        let desc_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("说明该指标或策略的用途与信号含义"));
+        let desc_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("描述交易规则或指标用途"));
         let cash_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value("100000")
@@ -595,7 +626,18 @@ impl QuantView {
                 .placeholder("回测标的，如 00700.HK")
         });
 
+        let bt_dates = cx.new(|cx| {
+            let mut picker = DatePickerState::range(window, cx).date_format("%Y-%m-%d");
+            picker.set_date(recent_backtest_dates(12), window, cx);
+            picker
+        });
+        let bt_share_input = cx.new(|cx| InputState::new(window, cx).default_value("100"));
+        let bt_fee_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
         let subscriptions = vec![
+            cx.subscribe(&bt_dates, |view, _, _: &DatePickerEvent, cx| {
+                view.bt_recent_months = None;
+                cx.notify();
+            }),
             cx.subscribe(&store, |_, _, event: &QuoteStoreUiEvent, cx| {
                 if matches!(event, QuoteStoreUiEvent::QuantChanged) {
                     cx.notify();
@@ -708,6 +750,7 @@ impl QuantView {
             open_tabs: Vec::new(),
             active_doc: 0,
             left_pane_open: true,
+            editor_split: cx.new(|_| ResizableState::default()),
             indicators_expanded: true,
             strategies_expanded: true,
             settings_expanded: true,
@@ -717,7 +760,11 @@ impl QuantView {
             active_backtest: None,
             report_tab: ReportTab::Summary,
             bt_symbol_input,
-            bt_range_index: 1,
+            bt_dates,
+            bt_recent_months: Some(12),
+            bt_position_mode: PositionMode::Default,
+            bt_share_input,
+            bt_fee_input,
             bt_task: None,
             bt_error: None,
             alerts: Vec::new(),
@@ -775,6 +822,9 @@ impl QuantView {
         }
         if !self.open_tabs.contains(&index) {
             self.open_tabs.push(index);
+        }
+        if self.active_doc != index {
+            self.bt_position_mode = PositionMode::Default;
         }
         self.active_doc = index;
         self.mode = QuantMode::Editor;
@@ -872,8 +922,10 @@ impl QuantView {
         if self.bt_task.is_some() {
             return;
         }
-        self.mode = QuantMode::Backtest;
         self.bt_error = self.backtest_request(cx).err();
+        if self.bt_error.is_none() {
+            self.mode = QuantMode::Backtest;
+        }
         cx.notify();
     }
 
@@ -888,30 +940,53 @@ impl QuantView {
             return Err("请输入带市场后缀的股票代码，例如 AAPL.US 或 00700.HK".into());
         }
         let number = |input: &Entity<InputState>| input.read(cx).value().trim().parse::<f64>().ok().filter(|v| v.is_finite());
-        let (strategy, initial_cash, slippage, position) = if let Some(doc) = self.current_backtest_script() {
-            let strategy = backtest::MovingAverageCross::parse(&doc.code)?;
-            let percent = if doc.builtin {
-                number(&self.position_input).filter(|v| *v > 0. && *v <= 100.).ok_or("仓位须大于 0% 且不超过 100%")?
-            } else {
-                strategy.position_percent
-            };
-            (
-                strategy,
-                number(&self.cash_input).filter(|v| *v > 0.).ok_or("初始资金须大于 0")?,
-                number(&self.slippage_input).filter(|v| (0. ..100.).contains(v)).ok_or("滑点须大于等于 0% 且小于 100%")? / 100.,
-                percent / 100.,
-            )
+        let doc = self.current_backtest_script();
+        let strategy = doc.map_or_else(
+            || Ok(backtest::MovingAverageCross::default()),
+            |doc| backtest::MovingAverageCross::parse(&doc.code),
+        )?;
+        let initial_cash = number(&self.cash_input).filter(|v| *v > 0.)
+            .ok_or("初始本金须大于 0")?;
+        let rate = |input| number(input).filter(|v| (0. ..100.).contains(v)).map(|v| v / 100.);
+        let slippage = rate(&self.slippage_input).ok_or("滑点须在 0% 至 100% 之间，且小于 100%")?;
+        let commission = rate(&self.bt_fee_input).ok_or("手续费须在 0% 至 100% 之间，且小于 100%")?;
+        let position = match self.bt_position_mode {
+            PositionMode::Shares => {
+                let shares = self.bt_share_input.read(cx).value().trim().parse::<u64>()
+                    .ok().filter(|shares| *shares > 0)
+                    .ok_or("固定股数须为正整数")?;
+                backtest::PositionSize::Shares(shares)
+            }
+            PositionMode::Fraction => backtest::PositionSize::Fraction(
+                number(&self.position_input).filter(|v| *v > 0. && *v <= 100.)
+                    .ok_or("单次仓位须大于 0% 且不超过 100%")? / 100.,
+            ),
+            PositionMode::Default => backtest::PositionSize::Fraction(strategy.position_percent / 100.),
+        };
+        let range = if let Some(months) = self.bt_recent_months {
+            backtest::DateRange::RecentMonths(months as u32)
         } else {
-            (backtest::MovingAverageCross::default(), 100_000., 0.0005, 0.5)
+            let Date::Range(Some(start), Some(end)) = self.bt_dates.read(cx).date() else {
+                return Err("请选择完整的回测起止日期".into());
+            };
+            if start >= end {
+                return Err("回测起始日期须早于结束日期".into());
+            }
+            let date = |value: jiff::civil::Date| {
+                chrono::NaiveDate::from_ymd_opt(i32::from(value.year()), value.month() as u32, value.day() as u32)
+                    .ok_or("回测日期无效")
+            };
+            backtest::DateRange::Between(date(start)?, date(end)?)
         };
         let history = self.store.read(cx).quant_daily_history(symbol.clone())?;
         let request = backtest::Request {
             strategy,
             id: format!("local-bt-{}", self.backtests.len() + 1),
             symbol,
-            months: [3, 12, 36][self.bt_range_index],
+            range,
             initial_cash,
             slippage,
+            commission,
             position,
             as_of: chrono::Utc::now(),
         };
@@ -950,9 +1025,9 @@ impl QuantView {
             name: strategy.name,
             short_name: String::new(),
             apply_type: ApplyType::MainChart,
-            initial_cash: String::new(),
-            slippage: String::new(),
-            position_size: String::new(),
+            initial_cash: "100000".to_owned(),
+            slippage: "0.05".to_owned(),
+            position_size: "50".to_owned(),
             description: strategy.remark.unwrap_or_default(),
             code: strategy.script,
         };
@@ -1276,11 +1351,9 @@ impl QuantView {
             .collect();
 
         v_flex()
-            .w_64()
-            .h_full()
-            .flex_shrink_0()
-            .border_r_1()
-            .border_color(cx.theme().border)
+            .debug_selector(|| "quant-editor-sidebar".into())
+            .size_full()
+            .overflow_hidden()
             .bg(cx.theme().background)
             .child(
                 h_flex()
@@ -1688,11 +1761,8 @@ impl QuantView {
         let mono = cx.theme().mono_font_family.clone();
         let accent = brand_accent(cx);
         v_flex()
-            .w_64()
-            .h_full()
-            .flex_shrink_0()
-            .border_l_1()
-            .border_color(cx.theme().border)
+            .size_full()
+            .overflow_hidden()
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -1719,7 +1789,7 @@ impl QuantView {
                             .child(
                                 Button::new("quant-drw-diag")
                                     .xsmall()
-                                    .label("编译诊断")
+                                    .label("格式检查")
                                     .when(tab == RightDrawerTab::Diagnostics, |b| b.primary())
                                     .when(tab != RightDrawerTab::Diagnostics, |b| b.ghost())
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1781,7 +1851,7 @@ impl QuantView {
                                 .text_xs()
                                 .text_color(cx.theme().success)
                                 .child(Icon::new(IconName::CircleCheck).xsmall())
-                                .child("未发现语法或括号匹配错误"),
+                                .child("括号和引号匹配"),
                             Err(err) => h_flex()
                                 .p_2p5()
                                 .gap_1p5()
@@ -1798,261 +1868,189 @@ impl QuantView {
     }
 
     fn render_settings_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        let is_strategy = self
-            .docs
-            .get(self.active_doc)
-            .is_some_and(|d| d.kind == ScriptKind::Strategy);
-
-        let builtin = self.docs[self.active_doc].builtin;
-
+        let doc = &self.docs[self.active_doc];
+        let strategy = doc.kind == ScriptKind::Strategy;
         v_flex()
-            .flex_shrink_0()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .px_4()
-            .py_2p5()
-            .gap_2p5()
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(if is_strategy {
-                        "策略设置"
-                    } else {
-                        "指标设置"
+            .id("quant-settings-panel")
+            .debug_selector(|| "quant-settings-panel".into())
+            .size_full()
+            .overflow_hidden()
+            .bg(cx.theme().secondary.opacity(0.16))
+            .child(div()
+                .px_3().py_2()
+                .border_b_1().border_color(cx.theme().border)
+                .text_sm().font_weight(FontWeight::SEMIBOLD)
+                .child(if strategy { "策略设置" } else { "指标设置" }))
+            .child(v_flex().id("quant-settings-scroll")
+                .flex_1().min_h_0().overflow_y_scrollbar()
+                .child(v_flex().p_3().gap_2()
+                    .child(Self::setting_field("名称", Input::new(&self.name_input)
+                        .id("quant-script-name").aria_label("名称").disabled(doc.builtin).small().w_full(), cx))
+                    .when(!strategy, |panel| panel
+                        .child(Self::setting_field("指标缩写", Input::new(&self.short_input)
+                            .id("quant-ind-short").aria_label("指标缩写").disabled(true).small().w_full(), cx))
+                        .child(Self::setting_field("应用位置", Select::new(&self.apply_select)
+                            .id("quant-apply-type").accessibility_label("应用位置").disabled(doc.builtin).small().w_full(), cx)))
+                    .child(Self::setting_field("描述", Textarea::new(&self.desc_input)
+                        .aria_label("描述").readonly(doc.builtin).h(px(64.)).w_full(), cx)))
+                .when(strategy, |panel| panel
+                    .child(div().border_t_1().border_color(cx.theme().border))
+                    .child(self.render_backtest_config(cx))))
+    }
+
+    fn setting_field(label: &'static str, input: impl IntoElement, cx: &Context<Self>) -> impl IntoElement {
+        v_flex().min_w_0().gap_1()
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(label))
+            .child(input)
+    }
+
+    fn render_backtest_config(&self, cx: &Context<Self>) -> impl IntoElement {
+        let active_script = self.current_backtest_script();
+        let default_sizing = if active_script.is_some() {
+            "脚本仓位"
+        } else {
+            "默认 50%"
+        };
+        let field = |label, id, state: &Entity<InputState>| {
+            Self::setting_field(label, Input::new(state).id(id).aria_label(label).small().w_full(), cx)
+        };
+        let accent = brand_accent(cx);
+        v_flex()
+            .p_3()
+            .gap_2()
+            .child(h_flex().justify_between().items_center()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("回测配置"))
+                .child(div().text_xs().text_color(accent).child("本地 · 日 K")))
+            .child(field("股票代码", "quant-bt-symbol", &self.bt_symbol_input))
+            .child(field("初始本金（标的币种）", "quant-strat-cash", &self.cash_input))
+            .child(Self::setting_field("回测时间", DatePicker::new(&self.bt_dates)
+                .small().w_full().placeholder("选择起止日期"), cx))
+            .child(h_flex().flex_wrap().gap_1().children(
+                RECENT_BACKTEST_RANGES.into_iter().map(|(months, label)| {
+                    Button::new(("quant-bt-range", months as usize))
+                        .xsmall()
+                        .label(label)
+                        .when(self.bt_recent_months == Some(months), |b| b.secondary())
+                        .when(self.bt_recent_months != Some(months), |b| b.ghost())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.bt_recent_months = Some(months);
+                            this.bt_dates.update(cx, |picker, cx| {
+                                picker.set_date(recent_backtest_dates(months), window, cx);
+                            });
+                            cx.notify();
+                        }))
+                }),
+            ))
+            .child(Self::setting_field("开仓数量", h_flex().flex_wrap().gap_1().children(
+                [(PositionMode::Default, default_sizing), (PositionMode::Fraction, "固定比例"), (PositionMode::Shares, "固定股数")]
+                    .into_iter().enumerate().map(|(index, (mode, label))| {
+                        Button::new(("quant-bt-size-mode", index))
+                            .xsmall()
+                            .label(label)
+                            .when(self.bt_position_mode == mode, |b| b.secondary())
+                            .when(self.bt_position_mode != mode, |b| b.outline())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.bt_position_mode = mode;
+                                cx.notify();
+                            }))
                     }),
-            )
-            .when(!is_strategy, |panel| {
-                panel
-                    .child(
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(2)
-                            .gap_3()
-                            .child(
-                                v_flex()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("名称"),
-                                    )
-                                    .child(
-                                        Input::new(&self.name_input)
-                                            .id("quant-ind-name")
-                                            .disabled(builtin)
-                                            .small()
-                                            .w_full(),
-                                    ),
-                            )
-                            .child(
-                                v_flex()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("指标缩写"),
-                                    )
-                                    .child(
-                                        Input::new(&self.short_input)
-                                            .id("quant-ind-short")
-                                            .small()
-                                            .disabled(true)
-                                            .w_full(),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("保存后不可修改"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("应用类型"),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        Select::new(&self.apply_select)
-                                            .id("quant-apply-type")
-                                            .disabled(builtin)
-                                            .small()
-                                            .w_48(),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("调整立即在图表生效"),
-                                    ),
-                            ),
-                    )
-            })
-            .when(is_strategy, |panel| {
-                panel.child(
-                    div()
-                        .w_full()
-                        .grid()
-                        .grid_cols(4)
-                        .gap_2p5()
-                        .child(
-                            v_flex()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("策略名称"),
-                                )
-                                .child(
-                                    Input::new(&self.name_input)
-                                        .id("quant-strat-name")
-                                        .disabled(builtin)
-                                        .small()
-                                        .w_full(),
-                                ),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("初始资金"),
-                                )
-                                .child(
-                                    Input::new(&self.cash_input)
-                                        .id("quant-strat-cash")
-                                        .disabled(builtin)
-                                        .small()
-                                        .w_full(),
-                                ),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("滑点 (%)"),
-                                )
-                                .child(
-                                    Input::new(&self.slippage_input)
-                                        .id("quant-strat-slip")
-                                        .disabled(builtin)
-                                        .small()
-                                        .w_full(),
-                                ),
-                        )
-                        .when(builtin, |row| row.child(
-                            v_flex()
-                                .gap_1()
-                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child("单次仓位 (%)"))
-                                .child(Input::new(&self.position_input).id("quant-strat-pos").disabled(true).small().w_full()),
-                        )),
+            ), cx))
+            .when(self.bt_position_mode == PositionMode::Fraction, |panel| panel
+                .child(field("单次投入可用资金（%）", "quant-strat-pos", &self.position_input)))
+            .when(self.bt_position_mode == PositionMode::Shares, |panel| panel
+                .child(field("每次开仓（股）", "quant-bt-shares", &self.bt_share_input)))
+            .child(h_flex().gap_2()
+                .child(div().flex_1().min_w_0().child(field("手续费（%）", "quant-bt-commission", &self.bt_fee_input)))
+                .child(div().flex_1().min_w_0().child(field("滑点（%）", "quant-strat-slip", &self.slippage_input))))
+            .child(Button::new("quant-bt-start")
+                .small().primary().w_full()
+                .label(if self.bt_task.is_some() { "正在加载历史日线…" } else { "运行回测" })
+                .disabled(self.bt_task.is_some())
+                .debug_selector(|| "quant-bt-start".into())
+                .on_click(cx.listener(|this, _, _, cx| this.start_backtest(cx))))
+            .when_some(self.bt_error.clone(), |panel, error| panel.child(
+                div().debug_selector(|| "quant-bt-error".into())
+                    .text_xs().text_color(cx.theme().danger).child(error)))
+            .when(self.bt_error.is_none(), |panel| panel.child(
+                div().text_xs().text_color(cx.theme().muted_foreground).child("本地回测支持双均线交叉策略")))
+    }
+
+    fn render_editor_split(
+        &self,
+        editor: impl IntoElement,
+        inspector: Option<AnyElement>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        div().flex_1().min_h_0().child(
+            h_resizable("quant-editor-split")
+                .with_state(&self.editor_split)
+                .child(
+                    resizable_panel()
+                        .visible(self.left_pane_open)
+                        .size(px(256.))
+                        .size_range(px(160.)..Pixels::MAX)
+                        .flex_grow_0()
+                        .child(self.render_left_pane(cx)),
                 )
-                .when(!builtin, |section| section.child(
-                    div().text_xs().text_color(cx.theme().muted_foreground)
-                        .child("本地回测仓位取自脚本中的 position_pct。"),
-                ))
-            })
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("描述"),
-                    )
-                    .child(
-                        Input::new(&self.desc_input)
-                            .id("quant-ind-desc")
-                            .disabled(builtin)
-                            .small()
-                            .w_full(),
-                    ),
-            )
-            .child(if is_strategy {
-                Button::new("quant-run-bt-btn")
-                    .small()
-                    .primary()
-                    .w_full()
-                    .label("配置历史回测")
-                    .tooltip("本地回测支持双均线交叉策略脚本")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.mode = QuantMode::Backtest;
-                        this.bt_error = None;
-                        this.store.update(cx, QuoteStoreEntity::load_quant_backtests);
-                        cx.notify();
-                    }))
-            } else {
-                Button::new("quant-preview-btn")
-                    .small()
-                    .primary()
-                    .w_full()
-                    .label("预览")
-                    .disabled(true)
-                    .tooltip("预览开发中")
-            })
+                .child(
+                    resizable_panel()
+                        .size_range(px(220.)..Pixels::MAX)
+                        .child(editor),
+                )
+                .child(
+                    resizable_panel()
+                        .visible(inspector.is_some())
+                        .size(px(320.))
+                        .size_range(px(228.)..Pixels::MAX)
+                        .flex_grow_0()
+                        .children(inspector),
+                ),
+        )
     }
 
     fn render_editor_start(&self, cx: &Context<Self>) -> impl IntoElement {
-        h_flex()
-            .flex_1()
-            .min_h_0()
-            .items_stretch()
-            .when(self.left_pane_open, |row| row.child(self.render_left_pane(cx)))
+        let center = v_flex()
+            .relative()
+            .size_full()
+            .overflow_hidden()
             .child(
-                v_flex()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        h_flex().flex_shrink_0().px_3().py_2().border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("指标／策略编写")),
-                    )
-                    .child(
-                        v_flex().id("quant-editor-start").flex_1().min_h_0().overflow_y_scrollbar()
-                            .p_4().gap_4()
-                            .child(h_flex().gap_2()
-                                .child(Button::new("quant-start-new").small().outline()
-                                    .label("新建指标或策略…")
-                                    .dropdown_menu(|menu, _, _| {
-                                        menu.menu("新建指标", Box::new(NewIndicatorAction))
-                                            .menu("新建策略", Box::new(NewStrategyAction))
-                                    })))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("指标模板"))
-                            .children(BUILTIN_TEMPLATES[..4].chunks(2).map(|templates| {
-                                h_flex().gap_2().children(templates.iter().map(|template| {
-                                    let id = format!("quant-start-template-{}", template.short_name);
-                                    div().flex_1().min_w_0()
-                                        .debug_selector({ let id = id.clone(); move || id.clone() })
-                                        .child(Button::new(SharedString::from(id)).w_full().outline()
-                                            .label(template.name)
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.open_template(template, window, cx);
-                                            })))
-                                }))
-                            })),
-                    )
-                    .when(self.template_picker_open, |panel| panel.child(self.render_template_picker(cx))),
+                h_flex().flex_shrink_0().px_3().py_2().border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("指标／策略编写")),
             )
+            .child(
+                v_flex().id("quant-editor-start").flex_1().min_h_0().overflow_y_scrollbar()
+                    .p_4().gap_4()
+                    .child(h_flex().gap_2()
+                        .child(Button::new("quant-start-new").small().outline()
+                            .label("新建指标或策略…")
+                            .dropdown_menu(|menu, _, _| {
+                                menu.menu("新建指标", Box::new(NewIndicatorAction))
+                                    .menu("新建策略", Box::new(NewStrategyAction))
+                            })))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("策略模板"))
+                    .child(Button::new("quant-start-ma-strategy").small().outline()
+                        .debug_selector(|| "quant-start-ma-strategy".into())
+                        .label("双均线交叉")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.create_blank_doc(ScriptKind::Strategy, window, cx);
+                        })))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("指标模板"))
+                    .children(BUILTIN_TEMPLATES[..4].chunks(2).map(|templates| {
+                        h_flex().gap_2().children(templates.iter().map(|template| {
+                            let id = format!("quant-start-template-{}", template.short_name);
+                            div().flex_1().min_w_0()
+                                .debug_selector({ let id = id.clone(); move || id.clone() })
+                                .child(Button::new(SharedString::from(id)).w_full().outline()
+                                    .label(template.name)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_template(template, window, cx);
+                                    })))
+                        }))
+                    })),
+            )
+            .when(self.template_picker_open, |panel| panel.child(self.render_template_picker(cx)));
+        self.render_editor_split(center, None, cx)
     }
 
     fn render_editor_mode(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -2070,256 +2068,250 @@ impl QuantView {
         let accent = brand_accent(cx);
         let mono = cx.theme().mono_font_family.clone();
 
-        h_flex()
-            .flex_1()
-            .min_h_0()
-            .items_stretch()
-            .when(self.left_pane_open, |row| {
-                row.child(self.render_left_pane(cx))
-            })
+        let center = v_flex()
+            .size_full()
+            .overflow_hidden()
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
+                // 编辑器页签与右侧工具图标栏
+                h_flex()
+                    .flex_shrink_0()
+                    .px_3()
+                    .py_1()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary.opacity(0.2))
                     .child(
-                        // 编辑器页签与右侧工具图标栏
                         h_flex()
-                            .flex_shrink_0()
-                            .px_3()
-                            .py_1()
-                            .justify_between()
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
-                            .gap_2()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().secondary.opacity(0.2))
-                            .child(
+                            .gap_1p5()
+                            .overflow_hidden()
+                            .children(self.open_tabs.iter().copied().map(|doc_ix| {
+                                let selected = doc_ix == self.active_doc;
+                                let tab_name = self
+                                    .docs
+                                    .get(doc_ix)
+                                    .map(|d| d.name.clone())
+                                    .unwrap_or_default();
                                 h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
+                                    .id(("quant-tab", doc_ix))
+                                    .px_2()
+                                    .py_0p5()
                                     .gap_1p5()
-                                    .overflow_hidden()
-                                    .children(self.open_tabs.iter().copied().map(|doc_ix| {
-                                        let selected = doc_ix == self.active_doc;
-                                        let tab_name = self
-                                            .docs
-                                            .get(doc_ix)
-                                            .map(|d| d.name.clone())
-                                            .unwrap_or_default();
-                                        h_flex()
-                                            .id(("quant-tab", doc_ix))
-                                            .px_2()
-                                            .py_0p5()
-                                            .gap_1p5()
-                                            .items_center()
-                                            .rounded(cx.theme().radius)
-                                            .when(selected, |tab| {
-                                                tab.bg(cx.theme().background)
-                                                    .border_1()
-                                                    .border_color(cx.theme().border)
-                                            })
-                                            .when(!selected, |tab| {
-                                                tab.hover(|style| style.bg(cx.theme().list_hover))
-                                            })
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.select_doc(doc_ix, window, cx);
-                                            }))
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(if selected {
-                                                        FontWeight::MEDIUM
-                                                    } else {
-                                                        FontWeight::NORMAL
-                                                    })
-                                                    .child(tab_name),
-                                            )
-                                            .child(
-                                                div()
-                                                    .debug_selector(|| "quant-tab-close".into())
-                                                    .child(Button::new(("quant-tab-close", doc_ix))
-                                                        .xsmall()
-                                                        .ghost()
-                                                        .icon(IconName::Close)
-                                                        .accessibility_label("关闭脚本标签")
-                                                        .on_click(cx.listener(
-                                                            move |this, _, window, cx| {
-                                                                cx.stop_propagation();
-                                                                this.close_tab(doc_ix, window, cx);
-                                                            },
-                                                        ))),
-                                            )
+                                    .items_center()
+                                    .rounded(cx.theme().radius)
+                                    .when(selected, |tab| {
+                                        tab.bg(cx.theme().background)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                    })
+                                    .when(!selected, |tab| {
+                                        tab.hover(|style| style.bg(cx.theme().list_hover))
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.select_doc(doc_ix, window, cx);
                                     }))
                                     .child(
                                         div()
-                                            .px_1p5()
-                                            .py_0p5()
-                                            .rounded(cx.theme().radius)
-                                            .bg(cx.theme().secondary)
                                             .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(format!(
-                                                "{active_name} · {}{}",
-                                                active_kind.label(),
-                                                if active_doc
-                                                    .is_some_and(|doc| doc.remote_uuid.is_some())
-                                                {
-                                                    " · 远端只读"
-                                                } else if builtin {
-                                                    " · 内置只读"
-                                                } else {
-                                                    ""
-                                                },
-                                            )),
-                                    )
-                                    .when_some(self.status_feedback.clone(), |bar, msg| {
-                                        bar.child(div().text_xs().text_color(accent).child(msg))
-                                    }),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        Button::new("quant-save")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(IconName::FileText)
-                                            .tooltip("保存脚本")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                let result = match &this.scripts_path {
-                                                    Ok(path) => save_scripts(path, &this.docs),
-                                                    Err(error) => Err(anyhow::anyhow!("{error}")),
-                                                };
-                                                this.status_feedback = Some(match result {
-                                                    Ok(()) => "已保存".to_owned(),
-                                                    Err(error) => format!("保存失败: {error}"),
-                                                });
-                                                cx.notify();
-                                            })),
+                                            .font_weight(if selected {
+                                                FontWeight::MEDIUM
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .child(tab_name),
                                     )
                                     .child(
-                                        Button::new("quant-templates-btn")
-                                            .xsmall()
-                                            .when(self.template_picker_open, |b| b.outline())
-                                            .when(!self.template_picker_open, |b| b.ghost())
-                                            .icon(IconName::LayoutDashboard)
-                                            .tooltip("内置趋势指标模板")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.template_picker_open =
-                                                    !this.template_picker_open;
-                                                cx.notify();
-                                            })),
+                                        div()
+                                            .debug_selector(|| "quant-tab-close".into())
+                                            .child(Button::new(("quant-tab-close", doc_ix))
+                                                .xsmall()
+                                                .ghost()
+                                                .icon(IconName::Close)
+                                                .accessibility_label("关闭脚本标签")
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.close_tab(doc_ix, window, cx);
+                                                    },
+                                                ))),
                                     )
-                                    .child(
-                                        Button::new("quant-help")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(IconName::Info)
-                                            .tooltip("查看 Navi Stream API 参考")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.right_drawer = Some(RightDrawerTab::ApiRef);
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
+                            }))
                             .child(
-                                Editor::new(&self.code_editor)
-                                    .disabled(builtin)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .h_full(),
-                            )
-                            .when(self.template_picker_open, |container| {
-                                container.child(self.render_template_picker(cx))
-                            }),
-                    )
-                    .when(self.settings_expanded, |col| {
-                        col.child(self.render_settings_panel(cx))
-                    })
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .justify_between()
-                            .items_center()
-                            .px_3()
-                            .py_1()
-                            .border_t_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().secondary.opacity(0.25))
-                            .child(
-                                h_flex()
-                                    .id("quant-status-diag")
-                                    .items_center()
-                                    .gap_1()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.right_drawer = Some(RightDrawerTab::Diagnostics);
-                                        cx.notify();
-                                    }))
-                                    .child(match syntax_result {
-                                        Ok(()) => h_flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .text_xs()
-                                            .text_color(accent)
-                                            .child(Icon::new(IconName::CircleCheck).xsmall())
-                                            .child("无语法错误"),
-                                        Err(err) => h_flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .text_xs()
-                                            .text_color(cx.theme().danger)
-                                            .child(Icon::new(IconName::CircleAlert).xsmall())
-                                            .child(err),
-                                    }),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_3()
+                                div()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded(cx.theme().radius)
+                                    .bg(cx.theme().secondary)
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Navi Stream")
-                                    .child(
-                                        div()
-                                            .font_family(mono)
-                                            .child(format!("行 {line_no}, 列 {col_no}")),
-                                    )
-                                    .child(
-                                        Button::new("quant-toggle-settings")
-                                            .xsmall()
-                                            .ghost()
-                                            .icon(if self.settings_expanded {
-                                                IconName::ChevronDown
-                                            } else {
-                                                IconName::ChevronUp
-                                            })
-                                            .tooltip(if self.settings_expanded {
-                                                "收起设置面板"
-                                            } else {
-                                                "展开设置面板"
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.settings_expanded = !this.settings_expanded;
-                                                cx.notify();
-                                            })),
-                                    ),
+                                    .child(format!(
+                                        "{active_name} · {}{}",
+                                        active_kind.label(),
+                                        if active_doc
+                                            .is_some_and(|doc| doc.remote_uuid.is_some())
+                                        {
+                                            " · 远端只读"
+                                        } else if builtin {
+                                            " · 内置只读"
+                                        } else {
+                                            ""
+                                        },
+                                    )),
+                            )
+                            .when_some(self.status_feedback.clone(), |bar, msg| {
+                                bar.child(div().text_xs().text_color(accent).child(msg))
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("quant-save")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::FileText)
+                                    .tooltip("保存脚本")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let result = match &this.scripts_path {
+                                            Ok(path) => save_scripts(path, &this.docs),
+                                            Err(error) => Err(anyhow::anyhow!("{error}")),
+                                        };
+                                        this.status_feedback = Some(match result {
+                                            Ok(()) => "已保存".to_owned(),
+                                            Err(error) => format!("保存失败: {error}"),
+                                        });
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("quant-templates-btn")
+                                    .xsmall()
+                                    .when(self.template_picker_open, |b| b.outline())
+                                    .when(!self.template_picker_open, |b| b.ghost())
+                                    .icon(IconName::LayoutDashboard)
+                                    .tooltip("内置趋势指标模板")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.template_picker_open =
+                                            !this.template_picker_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("quant-help")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::Info)
+                                    .tooltip("查看 Navi Stream API 参考")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.right_drawer = Some(RightDrawerTab::ApiRef);
+                                        cx.notify();
+                                    })),
                             ),
                     ),
             )
-            .when_some(self.right_drawer, |row, tab| {
-                row.child(self.render_right_drawer(tab, syntax_result, cx))
-            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        Editor::new(&self.code_editor)
+                            .disabled(builtin)
+                            .appearance(false)
+                            .bordered(false)
+                            .h_full(),
+                    )
+                    .when(self.template_picker_open, |container| {
+                        container.child(self.render_template_picker(cx))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .items_center()
+                    .px_3()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary.opacity(0.25))
+                    .child(
+                        h_flex()
+                            .id("quant-status-diag")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .items_center()
+                            .gap_1()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.right_drawer = Some(RightDrawerTab::Diagnostics);
+                                cx.notify();
+                            }))
+                            .child(match syntax_result {
+                                Ok(()) => h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(accent)
+                                    .child(Icon::new(IconName::CircleCheck).xsmall())
+                                    .child("格式检查通过"),
+                                Err(err) => h_flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(Icon::new(IconName::CircleAlert).xsmall())
+                                    .child(div().truncate().child(err)),
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .flex_shrink_0()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(
+                                div()
+                                    .font_family(mono)
+                                    .child(format!("行 {line_no}, 列 {col_no}")),
+                            )
+                            .child(
+                                Button::new("quant-toggle-settings")
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(if self.settings_expanded {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronUp
+                                    })
+                                    .tooltip(if self.settings_expanded {
+                                        "收起设置面板"
+                                    } else {
+                                        "展开设置面板"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.settings_expanded = !this.settings_expanded;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        let inspector = match self.right_drawer {
+            Some(tab) => Some(self.render_right_drawer(tab, syntax_result, cx).into_any_element()),
+            None if self.settings_expanded => Some(self.render_settings_panel(cx).into_any_element()),
+            None => None,
+        };
+        self.render_editor_split(center, inspector, cx)
     }
 
     fn render_backtest_mode(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -2358,8 +2350,6 @@ impl QuantView {
                 created: date_label(run.created_at.as_ref(), "%m/%d %H:%M"),
                 local: false,
             }));
-        let range_labels = ["近 3 个月", "近 1 年", "近 3 年"];
-
         h_flex()
             .flex_1()
             .min_h_0()
@@ -2372,64 +2362,10 @@ impl QuantView {
                     .flex_shrink_0()
                     .border_r_1()
                     .border_color(cx.theme().border)
-                    .child(
-                        v_flex()
-                            .flex_shrink_0()
-                            .p_3()
-                            .gap_2()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().secondary.opacity(0.14))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("回测配置"),
-                            )
-                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                                self.current_backtest_script().map_or_else(
-                                    || backtest::MovingAverageCross::default().label(),
-                                    |doc| match backtest::MovingAverageCross::parse(&doc.code) {
-                                        Ok(strategy) if !doc.builtin => format!("{} · 脚本仓位 {}%", strategy.label(), strategy.position_percent),
-                                        Ok(strategy) => strategy.label(),
-                                        Err(_) => doc.name.clone(),
-                                    },
-                                ),
-                            ))
-                            .child(
-                                Input::new(&self.bt_symbol_input)
-                                    .id("quant-bt-symbol")
-                                    .small()
-                                    .w_full(),
-                            )
-                            .child(h_flex().gap_1().children(
-                                range_labels.into_iter().enumerate().map(|(ix, label)| {
-                                    Button::new(("quant-bt-range", ix))
-                                        .xsmall()
-                                        .label(label)
-                                        .when(self.bt_range_index == ix, |b| b.primary())
-                                        .when(self.bt_range_index != ix, |b| b.outline())
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.bt_range_index = ix;
-                                            cx.notify();
-                                        }))
-                                }),
-                            ))
-                            .child(
-                                Button::new("quant-bt-start")
-                                    .small()
-                                    .primary()
-                                    .w_full()
-                                    .label(if self.bt_task.is_some() { "正在加载历史日线…" } else { "运行双均线回测" })
-                                    .disabled(self.bt_task.is_some())
-                                    .debug_selector(|| "quant-bt-start".into())
-                                    .on_click(cx.listener(|this, _, _, cx| this.start_backtest(cx))),
-                            )
-                            .when_some(self.bt_error.clone(), |panel, error| {
-                                panel.child(div().debug_selector(|| "quant-bt-error".into())
-                                    .text_xs().text_color(cx.theme().danger).child(error))
-                            }),
-                    )
+                    .child(div().id("quant-backtest-left-config")
+                        .max_h(relative(0.68)).flex_shrink_0().overflow_y_scrollbar()
+                        .border_b_1().border_color(cx.theme().border)
+                        .child(self.render_backtest_config(cx)))
                     .child(
                         h_flex()
                             .flex_shrink_0()
@@ -2553,6 +2489,8 @@ impl QuantView {
                                 h_flex()
                                     .flex_shrink_0()
                                     .justify_between()
+                                    .flex_wrap()
+                                    .gap_2()
                                     .items_center()
                                     .px_4()
                                     .py_2()
@@ -2560,6 +2498,9 @@ impl QuantView {
                                     .border_color(cx.theme().border)
                                     .child(
                                         h_flex()
+                                            .min_w_0()
+                                            .max_w_full()
+                                            .flex_wrap()
                                             .items_center()
                                             .gap_2()
                                             .child(
@@ -2580,8 +2521,6 @@ impl QuantView {
                                             )
                                             .child(div().text_xs().text_color(accent).child("历史日线")),
                                     )
-                                    .child(div().debug_selector(|| "quant-bt-assumptions".into())
-                                        .text_xs().text_color(cx.theme().muted_foreground).child(run.assumptions.clone()))
                                     .child(h_flex().gap_1().children(
                                         [
                                             ReportTab::Summary,
@@ -2604,6 +2543,9 @@ impl QuantView {
                                         }),
                                     )),
                             )
+                            .child(div().debug_selector(|| "quant-bt-assumptions".into())
+                                .px_4().py_2().text_xs().text_color(cx.theme().muted_foreground)
+                                .child(run.assumptions.clone()))
                             .child(
                                 v_flex()
                                     .id("quant-bt-report-body")
@@ -2994,7 +2936,7 @@ impl QuantView {
                                                                     .text_color(
                                                                         cx.theme().muted_foreground,
                                                                     )
-                                                                    .child("未计入"),
+                                                                    .child(format!("{:.2}", t.commission)),
                                                             )
                                                     })),
                                             )

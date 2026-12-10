@@ -6,6 +6,7 @@ mod error;
 pub mod frame;
 pub mod http_sign;
 mod market;
+mod orders;
 mod rest;
 mod socket;
 mod store;
@@ -17,7 +18,8 @@ pub use lb_contract::{
     QuoteStoreHandle, SessionState, SourceKind, StoreEvent,
 };
 pub use market::desktop_counter_id;
-pub use rest::{LbClient, RestResponse};
+pub use orders::{GridOrder, GridOrderBatch, OrderBatch, OrderQuery, ReadOnlyOrder, order_symbol};
+pub use rest::{LbClient, OrderReader, RecentTrade, RestResponse};
 pub use socket::{PRIVATE_QUOTE_URL, PushFrame, QuoteSocket};
 pub use store::{QuoteStore, QuoteStoreOptions};
 

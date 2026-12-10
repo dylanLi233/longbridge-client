@@ -124,7 +124,7 @@ pub struct MarketDistribution {
 }
 
 impl MarketDistribution {
-    fn decode(value: serde_json::Value) -> Result<Self, LbError> {
+    pub(super) fn decode(value: serde_json::Value) -> Result<Self, LbError> {
         #[derive(Deserialize)]
         struct Wire {
             flatline: u64,

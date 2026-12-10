@@ -98,10 +98,6 @@ impl FlowPanel {
         }
     }
 
-    pub(crate) fn has_response(&self, symbol: &str) -> bool {
-        self.symbol == symbol && self.flow.is_some()
-    }
-
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.symbol.clear();
         self.flow = None;

@@ -18,6 +18,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, px, size, VisualTestAppContext};
 use lb_ui::pages::settings::SettingsView;
@@ -121,7 +122,7 @@ fn pages() -> Vec<Page> {
                     use gpui_kit::test::TestWindowExt as _;
                     cx.update_window(window, |_, window, cx| {
                         window.render_frame(cx);
-                        window.click("mkt-top-Sh", cx);
+                        window.click("mkt-top-Cn", cx);
                     })?;
                 }
                 Ok(window)
@@ -233,19 +234,7 @@ fn pages() -> Vec<Page> {
                     return false;
                 };
                 println!("[snapshot] stock timeline ready, depth levels={levels}, recent trades={trades}");
-                store_settled(cx, |store| {
-                    match store.topics() {
-                        lb_ui::store::RemoteData::Ready(Ok(topics)) => {
-                            println!("[snapshot] stock topics: {}", topics.items.len());
-                            true
-                        }
-                        lb_ui::store::RemoteData::Ready(Err(error)) => {
-                            eprintln!("[snapshot] stock topics error: {error}");
-                            true
-                        }
-                        _ => matches!(store.topics(), lb_ui::store::RemoteData::Failed),
-                    }
-                })
+                true
             },
         },
         Page {
@@ -276,6 +265,20 @@ fn pages() -> Vec<Page> {
                 cx.update_window(window, |_, window, cx| {
                     workspace.update(cx, |workspace, cx| {
                         workspace.show_screener_snapshot_market(MarketFilter::Hk, window, cx);
+                    });
+                })?;
+                Ok(window)
+            },
+            settled: |cx| store_settled(cx, |store| !store.screener_strategies().is_loading()),
+        },
+        Page {
+            name: "workspace-screener-cn",
+            render: |cx| {
+                let window = open_workspace(cx, Some(NavSection::Screener))?;
+                let workspace = WORKSPACE.with(|slot| slot.borrow().clone()).expect("workspace 未记录");
+                cx.update_window(window, |_, window, cx| {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.show_screener_snapshot_market(MarketFilter::Cn, window, cx);
                     });
                 })?;
                 Ok(window)
@@ -524,6 +527,9 @@ fn render_page(cx: &mut VisualTestAppContext, page: &Page) -> anyhow::Result<Pat
         image.height()
     );
     if page.name == "workspace-stock" && settled {
+        if std::env::var_os("LB_SNAPSHOT_QUOTE_ACTIVITY").is_some() {
+            capture_quote_activity(cx, window)?;
+        }
         use gpui::{InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent};
         use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
         let selected = cx.update_window(window, |_, window, cx| {
@@ -537,11 +543,98 @@ fn render_page(cx: &mut VisualTestAppContext, page: &Page) -> anyhow::Result<Pat
             window.find_by_label("资讯").selected() == Some(true)
         })?;
         anyhow::ensure!(selected, "未能切换到个股资讯");
+        let deadline = Instant::now() + SETTLE_TIMEOUT;
+        loop {
+            cx.advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            if store_settled(cx, |store| match store.stock_news() {
+                lb_ui::store::RemoteData::Ready(Ok(news)) => {
+                    println!("[snapshot] 个股资讯 {} 条", news.articles().len());
+                    true
+                }
+                lb_ui::store::RemoteData::Ready(Err(error)) => {
+                    eprintln!("[snapshot] 个股资讯：{error}");
+                    true
+                }
+                lb_ui::store::RemoteData::Failed => true,
+                _ => false,
+            }) {
+                break;
+            }
+            anyhow::ensure!(Instant::now() < deadline, "个股资讯未加载完成");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))?;
         let news_path = snapshot_dir().join("workspace-stock-news.png");
         cx.capture_screenshot(window)?.save(&news_path)?;
         println!("[snapshot] {}", news_path.display());
     }
     Ok(path)
+}
+
+fn capture_quote_activity(
+    cx: &mut VisualTestAppContext,
+    window: gpui::AnyWindowHandle,
+) -> anyhow::Result<()> {
+    use gpui::{InputEvent as _, MouseMoveEvent, ScrollDelta, ScrollEvent, point};
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+
+    let deadline = Instant::now() + SETTLE_TIMEOUT;
+    let (funds_top, history_top) = loop {
+        if let Some(tops) = cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let funds = window.try_find_by_label("资金分布")?;
+            let history = window.try_find_by_label("历史资金流向")?;
+            Some((funds.bounds().top(), history.bounds().top()))
+        })? {
+            break tops;
+        }
+        anyhow::ensure!(Instant::now() < deadline, "资金分布或历史资金流未加载");
+        std::thread::sleep(Duration::from_millis(100));
+        cx.advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    };
+    let (position, first_delta) = cx.update_window(window, |_, window, _| {
+        let tab = window.find_by_label("行情").bounds();
+        (point(tab.center().x + px(36.), tab.bottom() + px(45.)),
+         (tab.bottom() + px(16.) - funds_top).min(px(0.)))
+    })?;
+    for (delta, filename) in [
+        (first_delta, "workspace-stock-capital-flow.png"),
+        (px(-605.), "workspace-stock-quote-activity.png"),
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), delta)),
+                ..Default::default()
+            }.to_platform_input(), cx);
+            window.dispatch_event(MouseMoveEvent {
+                position: point(px(20.), px(40.)),
+                ..Default::default()
+            }.to_platform_input(), cx);
+            window.render_frame(cx);
+        })?;
+        cx.advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        let path = snapshot_dir().join(filename);
+        cx.capture_screenshot(window)?.save(&path)?;
+        println!("[snapshot] 滚动行情后捕获 {}", path.display());
+    }
+    let symbol = std::env::var("LB_SNAPSHOT_STOCK").unwrap_or_else(|_| "US/AAPL".into());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let history = window.find_by_label("历史资金流向").bounds();
+        let viewport_height = window.viewport_size().height;
+        anyhow::ensure!(history.top() < history_top, "滚轮没有移动行情内容");
+        anyhow::ensure!(history.top() < viewport_height, "滚轮未到达历史资金流");
+        if lb_client::desktop_counter_id(&symbol).starts_with("ST/US/") {
+            let short = window.find_by_label("做空成交比例").bounds();
+            anyhow::ensure!(short.bottom() <= viewport_height, "滚轮未到达做空成交比例");
+        }
+        Ok::<_, anyhow::Error>(())
+    })??;
+    Ok(())
 }
 
 fn main() {

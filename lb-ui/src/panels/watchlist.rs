@@ -29,10 +29,8 @@ struct WatchlistTableDelegate {
 }
 
 impl WatchlistTableDelegate {
-    fn new() -> Self {
-        Self {
-            rows: Vec::new(),
-            columns: vec![
+    fn new(full_width: bool) -> Self {
+        let mut columns = vec![
                 Column::new("symbol", "名称 / 代码")
                     .width(136.)
                     .fixed(ColumnFixed::Left)
@@ -66,7 +64,16 @@ impl WatchlistTableDelegate {
                 Column::new("status", "状态")
                     .width(68.)
                     .text_right(),
-            ],
+        ];
+        if full_width {
+            columns[0] = Column::new("ticker", "股票代码").width(104.).fixed(ColumnFixed::Left).resizable(true);
+            columns.insert(1, Column::new("name", "股票名称").width(188.).fixed(ColumnFixed::Left).resizable(true));
+            columns.insert(columns.len() - 1, Column::new("high", "最高价").width(86.).sortable().text_right().resizable(true));
+            columns.insert(columns.len() - 1, Column::new("low", "最低价").width(86.).sortable().text_right().resizable(true));
+        }
+        Self {
+            rows: Vec::new(),
+            columns,
             sort_col: None,
             sort_dir: ColumnSort::Default,
             selected_symbol: String::new(),
@@ -86,29 +93,26 @@ impl WatchlistTableDelegate {
         if matches!(self.sort_dir, ColumnSort::Default) {
             return;
         }
-        let asc = matches!(self.sort_dir, ColumnSort::Ascending);
+        let ascending = matches!(self.sort_dir, ColumnSort::Ascending);
+        let key = self.columns[col_ix].key.as_ref();
         self.rows.sort_by(|a, b| {
-            let ord = match col_ix {
-                1 => {
-                    let va = a.last_done.parse::<f64>().unwrap_or(0.0);
-                    let vb = b.last_done.parse::<f64>().unwrap_or(0.0);
-                    va.total_cmp(&vb)
-                }
-                2 => {
-                    let va = parse_change_percent(&a.change_percent);
-                    let vb = parse_change_percent(&b.change_percent);
-                    va.total_cmp(&vb)
-                }
-                3 => {
-                    let va = a.change.parse::<f64>().unwrap_or(0.0);
-                    let vb = b.change.parse::<f64>().unwrap_or(0.0);
-                    va.total_cmp(&vb)
-                }
-                4 => a.volume.cmp(&b.volume),
-                5 => a.turnover.total_cmp(&b.turnover),
-                _ => a.symbol.cmp(&b.symbol),
+            let value = |quote: &Quote| -> Option<f64> {
+                match key {
+                    "last_done" => quote.last_done.parse().ok(),
+                    "change_percent" => quote.change_percent.parse().ok(),
+                    "change" => quote.change.parse().ok(),
+                    "volume" => Some(quote.volume as f64),
+                    "turnover" => Some(quote.turnover),
+                    "high" => quote.high.parse().ok(),
+                    "low" => quote.low.parse().ok(),
+                    _ => None,
+                }.filter(|value: &f64| value.is_finite())
             };
-            if asc { ord } else { ord.reverse() }
+            match (value(a), value(b)) {
+                (Some(a), Some(b)) if ascending => a.total_cmp(&b),
+                (Some(a), Some(b)) => b.total_cmp(&a),
+                (a, b) => b.is_some().cmp(&a.is_some()),
+            }
         });
     }
 
@@ -193,8 +197,8 @@ impl TableDelegate for WatchlistTableDelegate {
         let color = change_color(chg_pct, &quote.symbol, cx);
         let mono = cx.theme().mono_font_family.clone();
 
-        match col_ix {
-            0 => {
+        match self.columns[col_ix].key.as_ref() {
+            "symbol" => {
                 let badge = market_badge(&quote.symbol);
                 v_flex()
                     .w_full()
@@ -231,7 +235,13 @@ impl TableDelegate for WatchlistTableDelegate {
                     )
                     .into_any_element()
             }
-            1 => div()
+            "ticker" => {
+                let counter = lb_client::desktop_counter_id(&quote.symbol);
+                let ticker = counter.rsplit('/').next().unwrap_or(&counter);
+                div().text_sm().font_family(mono).truncate().child(ticker.to_owned()).into_any_element()
+            }
+            "name" => div().text_sm().truncate().child(quote.name.clone()).into_any_element(),
+            "last_done" => div()
                 .w_full()
                 .text_right()
                 .text_sm()
@@ -240,7 +250,7 @@ impl TableDelegate for WatchlistTableDelegate {
                 .text_color(color)
                 .child(quote.last_done.clone())
                 .into_any_element(),
-            2 => div()
+            "change_percent" => div()
                 .w_full()
                 .text_right()
                 .text_sm()
@@ -249,7 +259,7 @@ impl TableDelegate for WatchlistTableDelegate {
                 .text_color(color)
                 .child(format_change_percent(&quote.change_percent))
                 .into_any_element(),
-            3 => div()
+            "change" => div()
                 .w_full()
                 .text_right()
                 .text_xs()
@@ -257,7 +267,7 @@ impl TableDelegate for WatchlistTableDelegate {
                 .text_color(color)
                 .child(format_signed_change(&quote.change))
                 .into_any_element(),
-            4 => div()
+            "volume" => div()
                 .w_full()
                 .text_right()
                 .text_xs()
@@ -265,7 +275,7 @@ impl TableDelegate for WatchlistTableDelegate {
                 .text_color(cx.theme().foreground)
                 .child(format_compact_cn(quote.volume as f64))
                 .into_any_element(),
-            5 => div()
+            "turnover" => div()
                 .w_full()
                 .text_right()
                 .text_xs()
@@ -273,7 +283,13 @@ impl TableDelegate for WatchlistTableDelegate {
                 .text_color(cx.theme().foreground)
                 .child(format_compact_cn(quote.turnover))
                 .into_any_element(),
-            6 => div()
+            key @ ("high" | "low") => {
+                let price = if key == "high" { &quote.high } else { &quote.low };
+                div().w_full().text_right().text_xs().font_family(mono)
+                    .child(if price.is_empty() { "—".to_owned() } else { price.clone() })
+                    .into_any_element()
+            }
+            "status" => div()
                 .w_full()
                 .text_right()
                 .text_xs()
@@ -282,6 +298,10 @@ impl TableDelegate for WatchlistTableDelegate {
                 .into_any_element(),
             _ => div().into_any_element(),
         }
+    }
+
+    fn render_empty(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
+        crate::pages::data_empty("暂无数据", cx)
     }
 }
 
@@ -313,11 +333,11 @@ impl gpui_kit::base::dock::Panel for WatchlistPanel {
 
 impl Panel for WatchlistPanel {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some("自选行情".into())
+        Some("自选列表".into())
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "自选行情"
+        "自选列表"
     }
 
     fn zoom_control(&self, _: &App) -> Option<PanelControl> {
@@ -332,6 +352,7 @@ impl Panel for WatchlistPanel {
 impl WatchlistPanel {
     pub fn new(
         store: Entity<QuoteStoreEntity>,
+        full_width: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -339,7 +360,7 @@ impl WatchlistPanel {
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索代码 / 名称…"));
 
-        let mut delegate = WatchlistTableDelegate::new();
+        let mut delegate = WatchlistTableDelegate::new(full_width);
         {
             let s = store.read(cx);
             delegate.set_rows(s.watchlist_quotes(), s.selected_symbol());
@@ -477,8 +498,8 @@ impl Render for WatchlistPanel {
             )
             .child(
                 // 虚拟化行情表格
-                if count == 0 {
-                    crate::pages::data_empty(if logged_in { "暂无符合条件的自选行情" } else { "登录后查看自选行情" }, cx).into_any_element()
+                if count == 0 && !logged_in {
+                    crate::pages::data_empty("登录后查看自选行情", cx).into_any_element()
                 } else {
                     div().flex_1().min_h_0().w_full().child(
                         DataTable::new(&self.table).with_size(Size::Small).stripe(true).bordered(false),

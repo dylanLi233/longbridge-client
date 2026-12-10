@@ -13,26 +13,27 @@ use lb_contract::{
 
 use crate::prefs::MarketFilter;
 
+mod company_profile;
 mod constituents;
 mod discussion;
 mod finance_calendar;
-mod financial;
 mod live;
 mod market_indexes;
 mod market_overview;
 mod market_sectors;
 mod options;
 mod portfolio;
+pub(crate) mod quote_activity;
+mod related_etfs;
 pub mod quant;
 mod screener;
 mod stock_details;
 mod topics;
-mod wiki;
+pub(crate) mod watchlist_finance;
 mod heatmap;
 
 pub use constituents::IndexConstituents;
 pub use discussion::DiscussionComment;
-pub use financial::FinancialHub;
 pub use heatmap::{HEATMAP_CN_CONNECT, HeatmapData, HeatmapIndustry, HeatmapMetric, HeatmapStock};
 pub use live::{IndexTimeline, RemoteData};
 use live::{Command, Event};
@@ -47,12 +48,16 @@ use portfolio::PnlTrend;
 pub use portfolio::{Portfolio, Position, TradeAnalysis};
 pub use finance_calendar::{CalendarDay, CalendarDayFull, CalendarEntry, CalendarWeek, CalendarView, CalendarWeekPreview, Industry};
 pub use finance_calendar::{add_days as calendar_add_days, today as calendar_today, weekday as calendar_weekday};
-pub use screener::{DEFAULT_RETURNS, OfficialFilter, OfficialStrategy, ScreenerFundamentals, ScreenerHit, ScreenerMarket, ScreenerResult, ScreenerStrategies, search_body};
+pub use screener::{DEFAULT_RETURNS, OfficialFilter, OfficialStrategy, ScopeOption, ScreenerFundamentals, ScreenerHit, ScreenerMarket, ScreenerResult, ScreenerStrategies, search_body};
 pub(crate) use screener::{ScreenerQuoteDetail, ScreenerQuotePreview};
 use quant::QuantData;
 pub use stock_details::{FinancialConsensus, FinancialMetricKey, FinancialPeriod, Shareholders};
-pub use topics::Topics;
-pub use wiki::{EtfData, StockWiki};
+pub use topics::StockNews;
+pub(crate) use topics::{STOCK_NEWS_REFRESH, StockNewsArticle};
+use topics::StockNewsCache;
+use watchlist_finance::{FinanceTab, WatchlistFinance};
+pub(crate) use company_profile::StockProfile;
+pub(crate) use related_etfs::{EtfCategory, RelatedEtf, RelatedEtfs};
 
 /// UI 内部细粒度事件，让各 Dock 面板按需刷新
 #[derive(Debug, Clone)]
@@ -91,6 +96,15 @@ pub enum ScanState {
     Loading,
     Ready(Arc<Image>),
     Failed(String),
+}
+
+const SCREENER_STRATEGY_REFRESH: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct StrategyRefresh {
+    last_attempt: Option<Instant>,
+    in_flight: bool,
+    error: Option<String>,
 }
 
 const MARKET_OVERVIEW_REFRESH: Duration = Duration::from_secs(60);
@@ -134,6 +148,15 @@ const INITIAL_SYMBOLS: &[&str] = &[
 
 pub const US_POPULAR_SYMBOLS: &[&str] = &["US/AAPL", "US/TSLA", "US/NVDA", "US/MSFT", "US/GOOG"];
 
+pub(crate) const STOCK_QUOTE_DETAIL_REFRESH: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+struct StockQuoteDetailCache {
+    data: RemoteData<Result<Box<screener::ScreenerQuoteDetail>, String>>,
+    refreshing: bool,
+    next_refresh: Option<Instant>,
+}
+
 /// 桥接 `lb_contract::QuoteStoreHandle` 与 GPUI 视图树的状态中心
 pub struct QuoteStoreEntity {
     client: LbClient,
@@ -159,8 +182,9 @@ pub struct QuoteStoreEntity {
     scan: ScanState,
     live_commands: tokio::sync::mpsc::UnboundedSender<Command>,
     portfolio: RemoteData<Portfolio>,
-    /// 官方选股器：推荐策略（三市场一次拉）与最近一次筛选结果
     screener_strategies: RemoteData<ScreenerStrategies>,
+    screener_strategy_refresh: HashMap<ScreenerMarket, StrategyRefresh>,
+    screener_indicator_counts: HashMap<(ScreenerMarket, &'static str), RemoteData<u64>>,
     screener_result: RemoteData<ScreenerResult>,
     screener_request: u64,
     screener_error: Option<String>,
@@ -193,13 +217,13 @@ pub struct QuoteStoreEntity {
     sector_quotes: HashMap<String, RemoteData<SectorQuote>>,
     index_timeline: RemoteData<IndexTimeline>,
     index_timeline_error: Option<String>,
-    stock_quote_details: HashMap<String, RemoteData<Result<Box<screener::ScreenerQuoteDetail>, String>>>,
+    stock_quote_details: HashMap<String, StockQuoteDetailCache>,
     /// 右侧栏成分股（按选中标的缓存，切回来不用重拉）
     constituents: HashMap<String, RemoteData<IndexConstituents>>,
-    /// 右侧栏资讯 / 讨论
-    topics: HashMap<String, RemoteData<Result<Topics, String>>>,
-    financial_hubs: HashMap<String, RemoteData<FinancialHub>>,
-    wikis: HashMap<String, RemoteData<StockWiki>>,
+    related_etfs: HashMap<String, RemoteData<RelatedEtfs>>,
+    company_profiles: HashMap<String, RemoteData<Result<Box<StockProfile>, String>>>,
+    stock_news: HashMap<String, StockNewsCache>,
+    watchlist_finance: HashMap<String, HashMap<(FinanceTab, FinancialPeriod), RemoteData<Result<WatchlistFinance, String>>>>,
     heatmaps: HashMap<String, RemoteData<HeatmapData>>,
     market_quote_fields: HashMap<String, RemoteData<Arc<MarketQuoteFields>>>,
     timeline_symbol: String,
@@ -315,6 +339,8 @@ impl QuoteStoreEntity {
             portfolio: RemoteData::Idle,
             portfolio_error: None,
             screener_strategies: RemoteData::Idle,
+            screener_strategy_refresh: HashMap::new(),
+            screener_indicator_counts: HashMap::new(),
             screener_result: RemoteData::Idle,
             screener_request: 0,
             screener_error: None,
@@ -343,9 +369,10 @@ impl QuoteStoreEntity {
             index_timeline_error: None,
             constituents: HashMap::new(),
             stock_quote_details: HashMap::new(),
-            topics: HashMap::new(),
-financial_hubs: HashMap::new(),
-wikis: HashMap::new(),
+            related_etfs: HashMap::new(),
+            company_profiles: HashMap::new(),
+            stock_news: HashMap::new(),
+            watchlist_finance: HashMap::new(),
 heatmaps: HashMap::new(),
             market_quote_fields: HashMap::new(),
             timeline_symbol: initial_symbols[0].clone(),
@@ -452,13 +479,14 @@ heatmaps: HashMap::new(),
         self.options.clear();
         self.discussions.clear();
         // 新增面板缓存也要清，否则失效后仍显示上一会话的陈旧数据
-        self.financial_hubs.clear();
-        self.wikis.clear();
+        self.related_etfs.clear();
+        self.company_profiles.clear();
+        self.stock_news.clear();
+        self.watchlist_finance.clear();
         self.heatmaps.clear();
         self.market_quote_fields.clear();
         self.constituents.clear();
         self.stock_quote_details.clear();
-        self.topics.clear();
         self.quant.set_login_required();
         self.market_indexes = RemoteData::LoginRequired;
         self.market_overview = RemoteData::LoginRequired;
@@ -599,7 +627,33 @@ heatmaps: HashMap::new(),
                 cx.emit(QuoteStoreUiEvent::FinanceCalendarChanged);
             }
             Event::ScreenerStrategies(list) => {
+                let now = Instant::now();
+                for market in [ScreenerMarket::Cn, ScreenerMarket::Hk, ScreenerMarket::Sg, ScreenerMarket::Us] {
+                    let refresh = self.screener_strategy_refresh.entry(market).or_default();
+                    refresh.last_attempt = Some(now);
+                    refresh.error = list.for_market(market).is_empty()
+                        .then(|| "暂无可用的预设策略".to_owned());
+                }
                 self.screener_strategies.complete(Some(list));
+                cx.emit(QuoteStoreUiEvent::ScreenerChanged);
+            }
+            Event::ScreenerStrategiesRefreshed(market, result) => {
+                let refresh = self.screener_strategy_refresh.entry(market).or_default();
+                refresh.in_flight = false;
+                refresh.last_attempt = Some(Instant::now());
+                match result {
+                    Ok(strategies) => {
+                        if let RemoteData::Ready(catalog) = &mut self.screener_strategies {
+                            catalog.replace_market(market, strategies);
+                        }
+                        refresh.error = None;
+                    }
+                    Err(error) => refresh.error = Some(error),
+                }
+                cx.emit(QuoteStoreUiEvent::ScreenerChanged);
+            }
+            Event::ScreenerIndicatorCount(market, key, count) => {
+                self.screener_indicator_counts.entry((market, key)).or_default().complete(count);
                 cx.emit(QuoteStoreUiEvent::ScreenerChanged);
             }
             Event::ScreenerSearch(request, result) => {
@@ -750,27 +804,36 @@ heatmaps: HashMap::new(),
                 cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
             }
             Event::StockQuoteDetail(symbol, result) => {
-                if let Some(state @ RemoteData::Loading) = self.stock_quote_details.get_mut(&symbol) {
-                    state.complete(Some(result));
-                    cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+                if let Some(cache) = self.stock_quote_details.get_mut(&symbol) {
+                    let refreshing = std::mem::take(&mut cache.refreshing);
+                    if cache.data.is_loading()
+                        || (refreshing && (result.is_ok() || !matches!(cache.data, RemoteData::Ready(Ok(_)))))
+                    {
+                        cache.data.complete(Some(result));
+                        cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+                    }
                 }
             }
-            Event::StockTopics(symbol, result) => {
-                if let Some(state @ RemoteData::Loading) = self.topics.get_mut(&symbol) {
+            Event::RelatedEtfs(symbol, result) => {
+                if let Some(state @ RemoteData::Loading) = self.related_etfs.get_mut(&symbol) {
                     state.complete(Some(result));
-                    cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+                    cx.emit(QuoteStoreUiEvent::StockDetailsChanged);
                 }
             }
-            Event::FinancialHub(symbol, result) => {
-                self.financial_hubs
-                    .entry(symbol)
-                    .or_default()
-                    .complete(result);
-                cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+            Event::CompanyProfile(symbol, result) => {
+                if let Some(state @ RemoteData::Loading) = self.company_profiles.get_mut(&symbol) {
+                    state.complete(Some(result));
+                    cx.emit(QuoteStoreUiEvent::StockDetailsChanged);
+                }
             }
-            Event::Wiki(symbol, result) => {
-                self.wikis.entry(symbol).or_default().complete(result);
-                cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+            Event::WatchlistFinance(symbol, tab, period, result) => {
+                let key = (tab, tab.cache_period(period));
+                if let Some(state @ RemoteData::Loading) = self.watchlist_finance.get_mut(&symbol)
+                    .and_then(|sections| sections.get_mut(&key))
+                {
+                    state.complete(Some(result));
+                    cx.emit(QuoteStoreUiEvent::StockDetailsChanged);
+                }
             }
             Event::Heatmap(market, result) => {
                 self.heatmaps.entry(market).or_default().complete(result);
@@ -832,6 +895,60 @@ heatmaps: HashMap::new(),
             &self.live_commands,
         );
         cx.emit(QuoteStoreUiEvent::ScreenerChanged);
+    }
+
+    pub(crate) fn refresh_screener_strategies(
+        &mut self,
+        market: ScreenerMarket,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.logged_in() {
+            return;
+        }
+        if self.screener_strategies.value().is_none() {
+            self.load_screener_strategies(cx);
+            return;
+        }
+        let refresh = self.screener_strategy_refresh.entry(market).or_default();
+        if refresh.in_flight || (!force && refresh.last_attempt.is_some_and(|time| time.elapsed() < SCREENER_STRATEGY_REFRESH)) {
+            return;
+        }
+
+        refresh.last_attempt = Some(Instant::now());
+        refresh.in_flight = self.live_commands.send(Command::RefreshScreenerStrategies(market)).is_ok();
+        refresh.error = (!refresh.in_flight).then(|| "选股筛选服务已停止".to_owned());
+        cx.emit(QuoteStoreUiEvent::ScreenerChanged);
+    }
+
+    pub(crate) fn screener_strategy_refresh_status(&self, market: ScreenerMarket) -> (bool, Option<&str>) {
+        if matches!(self.screener_strategies, RemoteData::Loading) {
+            return (true, None);
+        }
+        if matches!(self.screener_strategies, RemoteData::Failed) {
+            return (false, Some("选股筛选服务已停止"));
+        }
+        self.screener_strategy_refresh.get(&market).map_or((false, None), |state| {
+            (state.in_flight, state.error.as_deref())
+        })
+    }
+
+    pub(crate) fn load_screener_indicator_counts(
+        &mut self,
+        market: ScreenerMarket,
+        keys: impl Iterator<Item = &'static str>,
+    ) {
+        let logged_in = matches!(self.session, SessionState::LoggedIn { .. });
+        for key in keys {
+            let state = self.screener_indicator_counts.entry((market, key)).or_default();
+            if !matches!(state, RemoteData::Ready(_) | RemoteData::Loading) {
+                live::request(logged_in, state, Command::ScreenerIndicatorCount(market, key), &self.live_commands);
+            }
+        }
+    }
+
+    pub(crate) fn screener_indicator_count(&self, market: ScreenerMarket, key: &'static str) -> Option<u64> {
+        self.screener_indicator_counts.get(&(market, key))?.value().copied()
     }
 
     /// 官方选股器：执行筛选。`body` 见 `store::screener::search_body`。
@@ -1189,67 +1306,30 @@ heatmaps: HashMap::new(),
         cx.emit(QuoteStoreUiEvent::StockDetailsChanged);
     }
 
-    /// 财务中心（官方 financial-hub）缓存，按选中标的取。
-    pub fn financial_hub(&self) -> &RemoteData<FinancialHub> {
-        self.financial_hubs
-            .get(&self.selected_symbol)
-            .unwrap_or(&RemoteData::Idle)
+    pub(crate) fn related_etfs(&self) -> &RemoteData<RelatedEtfs> {
+        self.related_etfs.get(&self.selected_symbol).unwrap_or(&RemoteData::Idle)
     }
 
-    /// 面板渲染用的 owned 快照：`RemoteData<FinancialHub>` 整体 Clone，
-    /// 让面板释放 store 读锁后再用 `cx` 渲染。
-    pub fn financial_hub_snapshot(&self) -> RemoteData<FinancialHub> {
-        self.financial_hub().clone()
+    pub(crate) fn company_profile(&self) -> &RemoteData<Result<Box<StockProfile>, String>> {
+        self.company_profiles.get(&self.selected_symbol).unwrap_or(&RemoteData::Idle)
     }
 
-    pub fn load_financial_hub(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_related_etfs(&mut self, retry: bool) {
         let symbol = self.selected_symbol.clone();
-        live::request(
-            self.logged_in(),
-            self.financial_hubs.entry(symbol.clone()).or_default(),
-            Command::FinancialHub(symbol),
-            &self.live_commands,
-        );
-        cx.emit(QuoteStoreUiEvent::StockDetailsChanged);
-    }
-
-    /// 财务中心重试：清状态重拉。
-    pub fn retry_financial_hub(&mut self, cx: &mut Context<Self>) {
-        let symbol = self.selected_symbol.clone();
-        if self.financial_hubs.contains_key(&symbol) {
-            self.financial_hubs.insert(symbol.clone(), RemoteData::Idle);
+        let logged_in = self.logged_in();
+        let state = self.related_etfs.entry(symbol.clone()).or_default();
+        if retry || matches!(state, RemoteData::Idle | RemoteData::LoginRequired) {
+            live::request(logged_in, state, Command::RelatedEtfs(symbol), &self.live_commands);
         }
-        self.load_financial_hub(cx);
     }
 
-    /// wiki 全景（同财务中心的模式）
-    pub fn wiki(&self) -> &RemoteData<StockWiki> {
-        self.wikis
-            .get(&self.selected_symbol)
-            .unwrap_or(&RemoteData::Idle)
-    }
-
-    pub fn wiki_snapshot(&self) -> RemoteData<StockWiki> {
-        self.wiki().clone()
-    }
-
-    pub fn load_wiki(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_company_profile(&mut self, retry: bool) {
         let symbol = self.selected_symbol.clone();
-        live::request(
-            self.logged_in(),
-            self.wikis.entry(symbol.clone()).or_default(),
-            Command::Wiki(symbol),
-            &self.live_commands,
-        );
-        cx.emit(QuoteStoreUiEvent::StockDetailsChanged);
-    }
-
-    pub fn retry_wiki(&mut self, cx: &mut Context<Self>) {
-        let symbol = self.selected_symbol.clone();
-        if self.wikis.contains_key(&symbol) {
-            self.wikis.insert(symbol.clone(), RemoteData::Idle);
+        let logged_in = self.logged_in();
+        let state = self.company_profiles.entry(symbol.clone()).or_default();
+        if retry || matches!(state, RemoteData::Idle | RemoteData::LoginRequired) {
+            live::request(logged_in, state, Command::CompanyProfile(symbol), &self.live_commands);
         }
-        self.load_wiki(cx);
     }
 
     /// 热力图（官方 industry_chart），按市场键缓存（US/HK/CN/SG）。
@@ -1392,15 +1472,50 @@ heatmaps: HashMap::new(),
         Ok(receiver)
     }
 
+    pub(crate) fn request_quote_activity(
+        &self,
+        symbol: String,
+        include_short_trades: bool,
+    ) -> Result<tokio::sync::oneshot::Receiver<quote_activity::QuoteActivity>, &'static str> {
+        let (output, receiver) = tokio::sync::oneshot::channel();
+        self.live_commands
+            .send(Command::QuoteActivity { symbol, include_short_trades, output })
+            .map_err(|_| "行情连接已断开")?;
+        Ok(receiver)
+    }
+
+    pub(crate) fn request_stock_orders(
+        &self,
+        symbol: String,
+        query: lb_client::OrderQuery,
+    ) -> lb_client::Result<tokio::sync::oneshot::Receiver<lb_client::Result<lb_client::OrderBatch>>> {
+        let (output, receiver) = tokio::sync::oneshot::channel();
+        self.live_commands.send(Command::StockOrders { symbol, query, output })
+            .map_err(|_| LbError::Closed)?;
+        Ok(receiver)
+    }
+
+    pub(crate) fn request_stock_grid_orders(
+        &self,
+        symbol: String,
+        page: u32,
+    ) -> lb_client::Result<tokio::sync::oneshot::Receiver<lb_client::Result<lb_client::GridOrderBatch>>> {
+        let (output, receiver) = tokio::sync::oneshot::channel();
+        self.live_commands.send(Command::GridOrders { symbol, page, output })
+            .map_err(|_| LbError::Closed)?;
+        Ok(receiver)
+    }
+
     pub(crate) fn recent_trades(
         &self,
         symbol: String,
-    ) -> Result<tokio::sync::oneshot::Receiver<lb_client::Result<Vec<lb_client::proto::quote::Trade>>>, &'static str> {
+        pre_market: bool,
+    ) -> Result<tokio::sync::oneshot::Receiver<lb_client::Result<Vec<lb_client::RecentTrade>>>, &'static str> {
         if !self.logged_in() {
             return Err("登录后可查询逐笔成交");
         }
         let (output, receiver) = tokio::sync::oneshot::channel();
-        self.live_commands.send(Command::RecentTrades { symbol, output })
+        self.live_commands.send(Command::RecentTrades { symbol, pre_market, output })
             .map_err(|_| "行情连接已断开")?;
         Ok(receiver)
     }
@@ -1527,9 +1642,9 @@ heatmaps: HashMap::new(),
         cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
     }
 
-    /// 资讯 / 讨论面板的当前状态（按选中标的取）。
     pub(crate) fn stock_quote_detail(&self) -> &RemoteData<Result<Box<screener::ScreenerQuoteDetail>, String>> {
-        self.stock_quote_details.get(&self.selected_symbol).unwrap_or(&RemoteData::Idle)
+        self.stock_quote_details.get(&self.selected_symbol)
+            .map_or(&RemoteData::Idle, |cache| &cache.data)
     }
 
     pub(crate) fn load_stock_quote_detail(&mut self, retry: bool, cx: &mut Context<Self>) {
@@ -1538,85 +1653,114 @@ heatmaps: HashMap::new(),
             return;
         }
         let logged_in = self.logged_in();
-        let state = self.stock_quote_details.entry(symbol.clone()).or_default();
-        if retry || matches!(state, RemoteData::Idle | RemoteData::LoginRequired) {
-            live::request(logged_in, state, Command::StockQuoteDetail(symbol), &self.live_commands);
+        let cache = self.stock_quote_details.entry(symbol.clone()).or_default();
+        if !cache.refreshing && (retry || matches!(cache.data, RemoteData::Idle | RemoteData::LoginRequired)) {
+            live::request(logged_in, &mut cache.data, Command::StockQuoteDetail(symbol), &self.live_commands);
             cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
         }
     }
 
-    pub(crate) fn load_stock_topics(&mut self, retry: bool, cx: &mut Context<Self>) {
-        let symbol = self.selected_symbol.clone();
-        let logged_in = self.logged_in();
-        let state = self.topics.entry(symbol.clone()).or_default();
-        if retry || matches!(state, RemoteData::Idle | RemoteData::LoginRequired) {
-            live::request(logged_in, state, Command::StockTopics(symbol), &self.live_commands);
-            cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+    pub(crate) fn refresh_us_stock_quote_detail(&mut self, cx: &mut Context<Self>) {
+        let symbol = &self.selected_symbol;
+        if !self.logged_in() || !lb_client::desktop_counter_id(symbol).starts_with("ST/US/") {
+            return;
         }
+        let Some(cache) = self.stock_quote_details.get_mut(symbol) else { return };
+        let now = cx.background_executor().now();
+        if cache.refreshing || cache.data.is_loading() || cache.next_refresh.is_some_and(|next| now < next) {
+            return;
+        }
+        cache.next_refresh = Some(now + STOCK_QUOTE_DETAIL_REFRESH);
+        cache.refreshing = self.live_commands.send(Command::StockQuoteDetail(symbol.clone())).is_ok();
     }
 
-    pub fn topics(&self) -> &RemoteData<Result<Topics, String>> {
-        self.topics
-            .get(&self.selected_symbol)
+    pub fn stock_news(&self) -> &RemoteData<Result<StockNews, String>> {
+        self.stock_news_for(&self.selected_symbol)
+    }
+
+    pub(crate) fn stock_news_for(&self, symbol: &str) -> &RemoteData<Result<StockNews, String>> {
+        self.stock_news.get(symbol).map_or(&RemoteData::Idle, |cache| &cache.data)
+    }
+
+    pub(crate) fn stock_news_refresh_error(&self) -> Option<&str> {
+        self.stock_news_refresh_error_for(&self.selected_symbol)
+    }
+
+    pub(crate) fn stock_news_refresh_error_for(&self, symbol: &str) -> Option<&str> {
+        self.stock_news.get(symbol)?.refresh_error.as_deref()
+    }
+
+    pub(crate) fn stock_news_due(&self, cx: &gpui_kit::App) -> bool {
+        let now = cx.background_executor().now();
+        self.stock_news.get(&self.selected_symbol).is_none_or(|cache| cache.due(now))
+    }
+
+    pub(crate) fn watchlist_finance(&self, tab: FinanceTab, period: FinancialPeriod) -> &RemoteData<Result<WatchlistFinance, String>> {
+        self.watchlist_finance.get(&self.selected_symbol)
+            .and_then(|section| section.get(&(tab, tab.cache_period(period))))
             .unwrap_or(&RemoteData::Idle)
     }
 
-    /// 拉取右侧栏数据。渲染路径可安全调用：只有 Idle 才发请求，
-    /// 已在途 / 已有结果 / 已失败都不重复打接口。
-    pub fn load_side_panels(&mut self, _cx: &mut Context<Self>) {
+    pub(crate) fn load_watchlist_finance(&mut self, tab: FinanceTab, period: FinancialPeriod, retry: bool) {
         let symbol = self.selected_symbol.clone();
-
-        if !self.logged_in() {
-            if self.selected_supports_constituents()
-                && self.constituents.get(&symbol).is_none_or(|state| matches!(state, RemoteData::Idle))
-            {
-                self.constituents
-                    .insert(symbol.clone(), RemoteData::LoginRequired);
-            }
-            if self
-                .topics
-                .get(&symbol)
-                .is_none_or(|state| matches!(state, RemoteData::Idle))
-            {
-                self.topics.insert(symbol.clone(), RemoteData::LoginRequired);
-            }
-            return;
-        }
-
-        let wants_constituents = self.selected_supports_constituents()
-            && self.constituents.get(&symbol).is_none_or(|state| matches!(state, RemoteData::Idle));
-        let wants_topics = self
-            .topics
-            .get(&symbol)
-            .is_none_or(|state| matches!(state, RemoteData::Idle));
-
-        if wants_constituents {
-            match self.live_commands.send(Command::IndexConstituents(symbol.clone())) {
-                Ok(()) => {
-                    self.constituents
-                        .insert(symbol.clone(), RemoteData::Loading);
-                }
-                Err(_) => {
-                    self.constituents
-                        .insert(symbol.clone(), RemoteData::Failed);
-                }
-            }
-        }
-        if wants_topics {
-            match self.live_commands.send(Command::StockTopics(symbol.clone())) {
-                Ok(()) => {
-                    self.topics.insert(symbol.clone(), RemoteData::Loading);
-                }
-                Err(_) => {
-                    self.topics.insert(symbol.clone(), RemoteData::Failed);
-                }
-            }
+        let logged_in = self.logged_in();
+        let period = tab.cache_period(period);
+        let state = self.watchlist_finance.entry(symbol.clone()).or_default().entry((tab, period)).or_default();
+        if retry || matches!(state, RemoteData::Idle | RemoteData::LoginRequired) {
+            live::request(logged_in, state, Command::WatchlistFinance(symbol, tab, period), &self.live_commands);
         }
     }
 
-    /// 登录恢复：把所有标的缓存里的 LoginRequired 清回 Idle。
-    /// 登录前面板构造首帧请求会被标成 LoginRequired，登录成功后
-    /// SessionChanged 调这里，让面板渲染时重新发请求。
+    pub(crate) fn load_stock_news(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        self.load_stock_news_for(self.selected_symbol.clone(), refresh, cx);
+    }
+
+    pub(crate) fn load_stock_news_for(&mut self, symbol: String, refresh: bool, cx: &mut Context<Self>) {
+        if symbol.is_empty() || !self.logged_in() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let cache = self.stock_news.entry(symbol.clone()).or_default();
+        if cache.request.is_some() || (!refresh && !cache.due(now)) {
+            return;
+        }
+
+        cache.next_auto_refresh = Some(now + STOCK_NEWS_REFRESH);
+        let (output, receiver) = tokio::sync::oneshot::channel();
+        if self.live_commands.send(Command::StockNews { symbol: symbol.clone(), output }).is_err() {
+            cache.complete(Err("资讯连接已断开".to_owned()));
+            cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+            return;
+        }
+        if !matches!(cache.data, RemoteData::Ready(Ok(_))) {
+            cache.data = RemoteData::Loading;
+            cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+        }
+        cache.request = Some(cx.spawn(async move |store, cx| {
+            let result = receiver.await.unwrap_or_else(|_| Err("资讯连接已断开".to_owned()));
+            let _ = store.update(cx, |store, cx| {
+                if let Some(cache) = store.stock_news.get_mut(&symbol) {
+                    cache.request = None;
+                    cache.complete(result);
+                    cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
+                }
+            });
+        }));
+    }
+
+    fn load_selected_constituents(&mut self) {
+        if !self.selected_supports_constituents() {
+            return;
+        }
+        let symbol = self.selected_symbol.clone();
+        let logged_in = self.logged_in();
+        let state = self.constituents.entry(symbol.clone()).or_default();
+        if matches!(state, RemoteData::Idle) {
+            live::request(logged_in, state, Command::IndexConstituents(symbol), &self.live_commands);
+        }
+    }
+
+    /// 登录后恢复右侧栏在登录前等待的数据。
     pub fn resume_side_panels(&mut self, cx: &mut Context<Self>) {
         macro_rules! clear_login_required {
             ($cache:expr) => {
@@ -1628,66 +1772,16 @@ heatmaps: HashMap::new(),
             };
         }
         clear_login_required!(self.constituents);
-        clear_login_required!(self.topics);
-        clear_login_required!(self.financial_hubs);
-        clear_login_required!(self.wikis);
         clear_login_required!(self.heatmaps);
-        // 清完立即重拉右栏四件套（切标的懒加载只在 render 时触发，
-        // 这里显式发一轮请求让面板马上有数据）
-        let symbol = self.selected_symbol.clone();
-        if self.logged_in() {
-            if self.selected_supports_constituents()
-                && self.constituents.get(&symbol).is_none_or(|s| matches!(s, RemoteData::Idle))
-            {
-                self.constituents.insert(symbol.clone(), RemoteData::Idle);
-                live::request(
-                    true,
-                    self.constituents.entry(symbol.clone()).or_default(),
-                    Command::IndexConstituents(symbol.clone()),
-                    &self.live_commands,
-                );
-            }
-            if self.topics.get(&symbol).is_none_or(|s| matches!(s, RemoteData::Idle)) {
-                self.topics.insert(symbol.clone(), RemoteData::Idle);
-                live::request(
-                    true,
-                    self.topics.entry(symbol.clone()).or_default(),
-                    Command::StockTopics(symbol.clone()),
-                    &self.live_commands,
-                );
-            }
-            if self.financial_hubs.get(&symbol).is_none_or(|s| matches!(s, RemoteData::Idle)) {
-                self.financial_hubs.insert(symbol.clone(), RemoteData::Idle);
-                live::request(
-                    true,
-                    self.financial_hubs.entry(symbol.clone()).or_default(),
-                    Command::FinancialHub(symbol.clone()),
-                    &self.live_commands,
-                );
-            }
-            if self.wikis.get(&symbol).is_none_or(|s| matches!(s, RemoteData::Idle)) {
-                self.wikis.insert(symbol.clone(), RemoteData::Idle);
-                live::request(
-                    true,
-                    self.wikis.entry(symbol.clone()).or_default(),
-                    Command::Wiki(symbol.clone()),
-                    &self.live_commands,
-                );
-            }
-        }
+        self.load_selected_constituents();
         cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
     }
 
-    /// 重试右侧栏（两个面板一起清状态重拉）。
-    pub fn retry_side_panels(&mut self, cx: &mut Context<Self>) {
-        let symbol = self.selected_symbol.clone();
-        if self.constituents.contains_key(&symbol) {
-            self.constituents.insert(symbol.clone(), RemoteData::Idle);
+    pub fn retry_constituents(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.constituents.get_mut(&self.selected_symbol) {
+            *state = RemoteData::Idle;
         }
-        if self.topics.contains_key(&symbol) {
-            self.topics.insert(symbol.clone(), RemoteData::Idle);
-        }
-        self.load_side_panels(cx);
+        self.load_selected_constituents();
         cx.emit(QuoteStoreUiEvent::SidePanelsChanged);
     }
 
@@ -2057,9 +2151,7 @@ heatmaps: HashMap::new(),
             handle.watch(vec![symbol]);
         }
         self.reload_selected_candles(cx);
-        // 换标的时右侧栏数据也要跟着换：成分股和资讯都按标的缓存，
-        // 首次进入该标的才会真正发请求。
-        self.load_side_panels(cx);
+        self.load_selected_constituents();
         cx.emit(QuoteStoreUiEvent::SelectionChanged);
         cx.notify();
     }
@@ -2187,6 +2279,114 @@ mod market_page_tests {
     }
 
     #[gpui::test]
+    fn quant_editor_resizes_panels_and_starts_backtest(cx: &mut TestAppContext) {
+        use gpui::{InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point, px};
+        use gpui_kit::test::TestWindowExt as _;
+
+        let (_home, _guard) = crate::ui_tests::sandbox_home();
+        let (sender, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        let store = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            cx.set_global(crate::prefs::AppPrefs::default());
+            cx.new(|cx| {
+                let mut store = QuoteStoreEntity::new_with_credentials_path(Err("offline test"), cx).unwrap();
+                store.session = SessionState::LoggedIn { nickname: String::new() };
+                store.live_commands = sender;
+                store
+            })
+        });
+        let (_, view) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|cx| crate::pages::QuantView::new(store, window, cx));
+            gpui_kit::component::Root::new(view, window, cx)
+        });
+        view.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(740.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+        };
+        draw(view);
+        view.update(|window, cx| window.click("quant-start-ma-strategy", cx));
+        draw(view);
+        let panel = view.debug_bounds("quant-settings-panel").unwrap();
+        let run_button = view.debug_bounds("quant-bt-start").unwrap();
+        assert!(panel.contains(&run_button.center()));
+
+        let sidebar = view.debug_bounds("quant-editor-sidebar").unwrap();
+        let drag = |view: &mut gpui::VisualTestContext, start, dx| {
+            view.update(|window, cx| {
+                let mouse_move = |position, pressed_button| MouseMoveEvent {
+                    position,
+                    pressed_button,
+                    modifiers: Default::default(),
+                };
+                window.dispatch_event(mouse_move(start, None).to_platform_input(), cx);
+                window.render_frame(cx);
+                window.dispatch_event(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: start,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }.to_platform_input(), cx);
+                for fraction in [0.1, 0.5, 1.0] {
+                    let position = start + point(dx * fraction, px(0.));
+                    window.dispatch_event(
+                        mouse_move(position, Some(MouseButton::Left)).to_platform_input(), cx,
+                    );
+                    window.render_frame(cx);
+                }
+                window.dispatch_event(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: start + point(dx, px(0.)),
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }.to_platform_input(), cx);
+            });
+            draw(view);
+        };
+        drag(view, point(sidebar.right(), sidebar.center().y), px(50.));
+        assert_eq!(view.debug_bounds("quant-editor-sidebar").unwrap().size.width, sidebar.size.width + px(50.));
+        let panel = view.debug_bounds("quant-settings-panel").unwrap();
+        drag(view, point(panel.left(), panel.center().y), px(-50.));
+        let wider_panel = view.debug_bounds("quant-settings-panel").unwrap();
+        assert_eq!(wider_panel.size.width, panel.size.width + px(50.));
+
+        view.update(|window, cx| window.click("quant-toggle-settings", cx));
+        draw(view);
+        assert!(view.debug_bounds("quant-settings-panel").is_none());
+        view.update(|window, cx| window.click("quant-toggle-settings", cx));
+        draw(view);
+        assert_eq!(view.debug_bounds("quant-settings-panel").unwrap().size.width, wider_panel.size.width);
+
+        view.update(|window, cx| window.click(("quant-bt-size-mode", 2_usize), cx));
+        draw(view);
+        view.update(|window, cx| {
+            window.click("quant-bt-shares", cx);
+            window.press("cmd-a", cx);
+            window.input("0", cx);
+            window.click("quant-bt-start", cx);
+        });
+        draw(view);
+        assert!(view.debug_bounds("quant-settings-panel").is_some());
+        assert!(view.debug_bounds("quant-bt-error").is_some());
+        assert!(commands.try_recv().is_err());
+
+        view.update(|window, cx| {
+            window.click("quant-bt-shares", cx);
+            window.press("cmd-a", cx);
+            window.input("25", cx);
+            window.click("quant-bt-start", cx);
+        });
+        draw(view);
+        let Command::QuantDailyHistory { symbol, .. } = commands.try_recv().unwrap() else {
+            panic!("expected historical candle request");
+        };
+        assert_eq!(symbol, "00700.HK");
+        assert!(view.debug_bounds("quant-settings-panel").is_none());
+    }
+
+    #[gpui::test]
     fn assets_show_unopened_state_only_for_account_requirement(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -2242,9 +2442,12 @@ mod market_page_tests {
                 cx.simulate_click(target, Default::default());
             }
             cx.run_until_parked();
-            let Command::RecentTrades { symbol, output } = commands.try_recv().unwrap() else {
-                panic!("expected recent trades request");
-            };
+            let (symbol, output) = std::iter::from_fn(|| commands.try_recv().ok())
+                .find_map(|command| match command {
+                    Command::RecentTrades { symbol, output, .. } => Some((symbol, output)),
+                    _ => None,
+                })
+                .expect("expected recent trades request");
             assert_eq!(symbol, "AAPL.US");
             let failed = result.is_err();
             output.send(result).unwrap();
@@ -2295,13 +2498,11 @@ mod market_page_tests {
         draw(cx);
         let mut timeline = None;
         let mut trades = None;
-        let mut flow = None;
         let mut snapshot_requested = false;
         while let Ok(command) = commands.try_recv() {
             match command {
                 Command::StockTimeline { symbol, output } if symbol == "US/AAPL" => timeline = Some(output),
-                Command::RecentTrades { symbol, output } if symbol == "US/AAPL" => trades = Some(output),
-                Command::StockFlow { symbol, output } if symbol == "US/AAPL" => flow = Some(output),
+                Command::RecentTrades { symbol, pre_market: false, output } if symbol == "US/AAPL" => trades = Some(output),
                 Command::StockQuoteDetail(symbol) if symbol == "US/AAPL" => snapshot_requested = true,
                 _ => {}
             }
@@ -2311,17 +2512,24 @@ mod market_page_tests {
         assert!(timeline.unwrap().send(Ok(Some(IndexTimeline {
             symbol: "US/AAPL".into(), prev_close: Some(100.), points: vec![(open, 101.), (open + 60_000, 103.)],
         }))).is_ok());
-        let rows = (0..30).map(|index| lb_client::proto::quote::Trade {
-            timestamp: open / 1_000 + index,
-            price: "101.000".into(),
-            volume: 5,
-            ..Default::default()
+        let trade_rows = |trade_session| (0..30).map(|index| lb_client::RecentTrade {
+            trade: lb_client::proto::quote::Trade {
+                timestamp: open / 1_000 + index,
+                price: "101.000".into(),
+                volume: 5,
+                direction: 1,
+                trade_session,
+                ..Default::default()
+            },
+            exchange_id: Some(10),
         }).collect();
-        assert!(trades.unwrap().send(Ok(rows)).is_ok());
+        assert!(trades.unwrap().send(Ok(trade_rows(0))).is_ok());
         let detail = serde_json::from_value(serde_json::json!({
             "counter_id": "ST/US/AAPL", "last_done": "103", "prev_close": "100", "available_levels": ["NBBO"],
             "open": "101.000", "high": "103.000", "low": "100.000", "currency": "USD",
             "total_shares": "100000000", "eps_ttm": "5.00", "year_high": "110", "year_low": "89",
+            "trade_status": 201, "pretrade_close": "103.000",
+            "market_price": "104.200", "market_timestamp": "1796640000",
             "bid_depths": [{"price":"102.99","volume":"80","price_level":1}],
             "ask_depths": [{"price":"103.01","volume":"20","price_level":1}]
         })).unwrap();
@@ -2339,16 +2547,39 @@ mod market_page_tests {
                 change_percent: "0.03".into(),
                 ..Default::default()
             })], cx);
-            let panorama = serde_json::from_value(serde_json::json!({"logo": {"intro": "公司简介测试数据"}})).unwrap();
-            store.apply_live_event(Event::FinancialHub("US/AAPL".into(), Some(FinancialHub {
-                panorama: Some(panorama),
-                ..Default::default()
-            })), cx);
+
         }));
         draw(cx);
         assert!(cx.debug_bounds("stock-intraday-chart").is_some());
+        assert!(cx.debug_bounds("recent-trades-summary").is_none());
+        let pre_market_reply = std::iter::from_fn(|| commands.try_recv().ok())
+            .find_map(|command| match command {
+                Command::RecentTrades { symbol, pre_market: true, output } if symbol == "US/AAPL" => Some(output),
+                _ => None,
+            }).expect("盘前应单独加载逐笔");
+        assert!(pre_market_reply.send(Ok(trade_rows(1))).is_ok());
+        draw(cx);
         assert!(cx.debug_bounds("recent-trades-summary").is_some());
-        for (width, quote_columns, trade_columns) in [(280., 1, 1), (395., 2, 2), (655., 4, 3)] {
+        assert!(cx.debug_bounds("stock-quote-extended-hours").is_some());
+        cx.executor().advance_clock(STOCK_QUOTE_DETAIL_REFRESH);
+        draw(cx);
+        let mut quote_refreshed = false;
+        let mut trades_refreshed = false;
+        while let Ok(command) = commands.try_recv() {
+            match command {
+                Command::StockQuoteDetail(symbol) if symbol == "US/AAPL" => quote_refreshed = true,
+                Command::RecentTrades { symbol, pre_market: true, output } if symbol == "US/AAPL" => {
+                    assert!(cx.debug_bounds("recent-trades-summary").is_some());
+                    assert!(output.send(Ok(trade_rows(1))).is_ok());
+                    trades_refreshed = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(quote_refreshed && trades_refreshed);
+        draw(cx);
+        assert!(cx.debug_bounds("stock-quote-extended-hours").is_some());
+        for (width, quote_columns, trade_columns) in [(280., 1, 1), (395., 2, 1), (655., 4, 2), (785., 4, 3)] {
             set_dock_width(cx, width);
             draw(cx);
             let quote = ["stock-quote-column-0", "stock-quote-column-1", "stock-quote-column-2", "stock-quote-column-3"];
@@ -2369,18 +2600,20 @@ mod market_page_tests {
             let high = cx.debug_bounds("stock-quote-value-最高").unwrap();
             let year_high = cx.debug_bounds("stock-quote-value-52 周高").unwrap();
             let year_low = cx.debug_bounds("stock-quote-value-52 周低").unwrap();
+            assert!(cx.debug_bounds("stock-quote-value-总股本").is_some());
+            assert!(cx.debug_bounds("stock-quote-value-每股收益 (TTM)").is_some());
             assert_eq!(open.right(), high.right());
             assert_eq!(year_high.right(), year_low.right());
             assert!(year_low.top() > year_high.top());
         }
+        set_dock_width(cx, 395.);
+        draw(cx);
         cx.update(|window, cx| window.click("period-Day", cx));
         draw(cx);
         assert!(cx.debug_bounds("stock-intraday-chart").is_none());
         cx.update(|window, cx| window.click("period-intraday", cx));
         draw(cx);
         assert!(cx.debug_bounds("stock-intraday-chart").is_some());
-        set_dock_width(cx, 395.);
-        draw(cx);
         let right_edge = cx.debug_bounds("quote-detail-panel").unwrap().left();
         let select_tab = |cx: &mut gpui::VisualTestContext, label, on_right| {
             let find_tab = |window: &gpui::Window| {
@@ -2397,25 +2630,91 @@ mod market_page_tests {
         assert!(cx.debug_bounds("stock-quote-last").is_some());
         for tab in ["期权", "ETF", "财务", "预测", "估值", "股东", "简况", "图表"] {
             select_tab(cx, tab, false);
+            match tab {
+                "ETF" => {
+                    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                        command, Command::RelatedEtfs(symbol) if symbol == "US/AAPL"
+                    )));
+                    cx.update(|_, cx| store.update(cx, |store, cx| {
+                        store.apply_live_event(Event::RelatedEtfs("US/AAPL".into(), RelatedEtfs::fixture()), cx);
+                    }));
+                    draw(cx);
+                    for category in ["做多", "做空", "被动持有"] {
+                        select_tab(cx, category, false);
+                        assert!(cx.debug_bounds("stock-related-etf-row").is_some(), "{category}");
+                    }
+                }
+                "简况" => {
+                    assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                        command, Command::CompanyProfile(symbol) if symbol == "US/AAPL"
+                    )));
+                    cx.update(|_, cx| store.update(cx, |store, cx| {
+                        store.apply_live_event(Event::CompanyProfile("US/AAPL".into(), Ok(Box::new(StockProfile::fixture()))), cx);
+                    }));
+                    draw(cx);
+                    assert!(cx.debug_bounds("stock-industry-distribution").is_some());
+                    assert!(cx.debug_bounds("stock-industry-ranking").is_some());
+                    for (action, next) in [("展开资料", "收起资料"), ("收起资料", "展开资料")] {
+                        let point = cx.update(|window, _| window.find_by_label(action).bounds().center());
+                        cx.simulate_click(point, Default::default());
+                        draw(cx);
+                        assert!(cx.update(|window, _| window.try_find_by_label(next).is_some()));
+                    }
+                }
+                _ => {}
+            }
             if matches!(tab, "估值" | "简况") {
                 assert!(cx.debug_bounds("stock-quote-facts").is_some(), "{tab}");
             }
             assert_eq!(cx.debug_bounds("stock-company-intro").is_some(), tab == "简况");
         }
-        for tab in ["市场异动", "资金流向"] {
-            select_tab(cx, tab, false);
-        }
-        for tab in ["讨论", "财务", "全景", "行情", "资讯"] {
+        cx.update(|window, _| {
+            for tab in ["交易", "当日订单", "历史订单", "网格交易", "持仓"] {
+                assert!(window.try_find_by_label(tab).is_some(), "{tab}");
+            }
+            assert!(window.try_find_by_label("资金流向").is_none());
+            assert!(window.try_find_by_label("市场异动").is_none());
+        });
+        cx.update(|window, cx| window.click("stock-quote-tools", cx));
+        draw(cx);
+        cx.update(|window, cx| window.within("popup-menu").click(0usize, cx));
+        draw(cx);
+        let flow = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+            Command::StockFlow { symbol, output } if symbol == "US/AAPL" => Some(output),
+            _ => None,
+        }).expect("行情工具应打开当前股票的资金流向");
+        cx.update(|window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.close_dialog(cx);
+        });
+        draw(cx);
+        assert!(flow.is_closed());
+        for tab in ["讨论", "行情", "资讯"] {
             select_tab(cx, tab, true);
         }
-        assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
-            Command::StockTopics(symbol) if symbol == "US/AAPL"
-        )));
-        let topics = topics::decode(&serde_json::json!({"topics":[{"description":"Apple test story"}]}))
-            .map_err(|error| error.to_string());
-        cx.update(|_, cx| store.update(cx, |store, cx| {
-            store.apply_live_event(Event::StockTopics("US/AAPL".into(), topics), cx);
-        }));
+        cx.update(|window, _| {
+            assert!(window.find_all_by_label("财务").iter().all(|tab| tab.bounds().left() < right_edge));
+            assert!(window.try_find_by_label("全景").is_none());
+        });
+        let next_apple_news = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+                Command::StockNews { symbol, output } if symbol == "US/AAPL" => Some(output),
+                _ => None,
+            })
+        };
+        let publish_news = |cx: &mut gpui::VisualTestContext,
+                            output: tokio::sync::oneshot::Sender<Result<StockNews, String>>,
+                            title: &str| {
+            let news = serde_json::from_value(serde_json::json!({
+                "articles": [{"title":title, "published_at":"1796380337", "counter_ids":["ST/US/AAPL"],
+                    "detail_url":"https://example.test/news", "post_source":{"name":"测试资讯源"}}]
+            })).unwrap();
+            assert!(output.send(Ok(news)).is_ok());
+            draw(cx);
+            assert!(cx.debug_bounds("stock-news-item").is_some());
+            assert!(cx.update(|window, _| window.find_by_label(title).visible()));
+        };
+        publish_news(cx, next_apple_news(&mut commands).expect("首次加载苹果资讯"), "苹果快讯");
         draw(cx);
         assert!(cx.debug_bounds("stock-news-item").is_some());
         assert!(cx.debug_bounds("recent-trades-summary").is_none());
@@ -2444,7 +2743,6 @@ mod market_page_tests {
         assert!(cx.debug_bounds("stock-chart-title-price").is_some());
         cx.update(|_, cx| store.update(cx, |store, cx| store.select_symbol("IX/SH/000001".into(), cx)));
         draw(cx);
-        assert!(flow.expect("苹果资金流请求").is_closed());
         assert!(cx.update(|window, _| window.try_find_by_label("成分股").is_some()));
         assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
             Command::IndexConstituents(symbol) if symbol == "IX/SH/000001"
@@ -2452,13 +2750,762 @@ mod market_page_tests {
         cx.update(|_, cx| store.update(cx, |store, cx| store.select_symbol("600519.SH".into(), cx)));
         draw(cx);
         assert!(cx.update(|window, _| window.try_find_by_label("成分股").is_none()));
-        let commands: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
-        assert!(!commands.iter().any(|command| matches!(command,
+        let drained: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(!drained.iter().any(|command| matches!(command,
             Command::IndexConstituents(symbol) if symbol == "600519.SH"
         )));
-        assert!(commands.iter().any(|command| matches!(command,
+        assert!(!drained.iter().any(|command| matches!(command,
             Command::StockFlow { symbol, .. } if symbol == "600519.SH"
         )));
+        let watchlist = cx.debug_bounds("sidebar-nav-Watchlist").unwrap().center();
+        cx.simulate_click(watchlist, Default::default());
+        draw(cx);
+        assert!(cx.update(|window, _| window.try_find_by_label("讨论").is_none()));
+        let select_watchlist_tab = |cx: &mut gpui::VisualTestContext, label| {
+            let point = cx.update(|window, _| window.find_by_label(label).bounds().center());
+            cx.simulate_click(point, Default::default());
+            draw(cx);
+            assert_eq!(cx.update(|window, _| window.find_by_label(label).selected()), Some(true));
+        };
+        select_watchlist_tab(cx, "简况");
+        cx.update(|_, cx| store.update(cx, |store, cx| store.select_symbol("US/AAPL".into(), cx)));
+        draw(cx);
+        assert!(cx.debug_bounds("stock-company-intro").is_some());
+        select_watchlist_tab(cx, "资讯");
+        assert!(cx.update(|window, _| window.find_by_label("苹果快讯").visible()));
+        assert!(next_apple_news(&mut commands).is_none());
+        let refresh = cx.update(|window, _| window.find_by_label("刷新资讯").bounds().center());
+        cx.simulate_click(refresh, Default::default());
+        draw(cx);
+        let request = next_apple_news(&mut commands).expect("手动刷新苹果资讯");
+        assert!(cx.update(|window, _| window.find_by_label("苹果快讯").visible()));
+        cx.simulate_click(refresh, Default::default());
+        draw(cx);
+        assert!(next_apple_news(&mut commands).is_none());
+        assert!(request.send(Err("测试刷新失败".into())).is_ok());
+        draw(cx);
+        assert!(cx.update(|window, _| window.find_by_label("苹果快讯").visible()));
+
+        cx.executor().advance_clock(STOCK_NEWS_REFRESH);
+        draw(cx);
+        let request = next_apple_news(&mut commands).expect("应按间隔自动刷新");
+        assert!(cx.update(|window, _| window.find_by_label("苹果快讯").visible()));
+        publish_news(cx, request, "苹果最新快讯");
+        select_watchlist_tab(cx, "财务");
+        cx.executor().advance_clock(STOCK_NEWS_REFRESH);
+        draw(cx);
+        assert!(next_apple_news(&mut commands).is_none());
+        let earnings = WatchlistFinance::decode(FinanceTab::Earnings, serde_json::json!({
+            "report_title": "Q4 2026 财报",
+            "currency": "USD",
+            "opt_reports": ["qf", "af"],
+            "revenue": {"actual":"114477000000", "est":"113353533600", "value_vs":"1123466400"}
+        })).unwrap();
+        cx.update(|_, cx| store.update(cx, |store, cx| {
+            store.apply_live_event(Event::WatchlistFinance(
+                "US/AAPL".into(), FinanceTab::Earnings, FinancialPeriod::Quarter, Ok(earnings),
+            ), cx);
+        }));
+        draw(cx);
+        assert!(cx.debug_bounds("watchlist-finance-data").is_some());
+        cx.update(|window, _| {
+            for tab in FinanceTab::ALL {
+                assert!(window.try_find_by_label(tab.label()).is_some(), "{}", tab.label());
+            }
+        });
+        let income = cx.update(|window, _| window.find_by_label("利润表").bounds().center());
+        cx.simulate_click(income, Default::default());
+        draw(cx);
+        let data = WatchlistFinance::decode(FinanceTab::Income, serde_json::json!({
+            "currency":"USD",
+            "list":[{
+                "report_txt":"FY 2026", "fields":[
+                    {"name":"营业收入", "level":1, "value":"478834000000", "value_type":"bignumber", "yoy":"6.42"}
+                ]
+            }]
+        })).unwrap();
+        cx.update(|_, cx| store.update(cx, |store, cx| {
+            store.apply_live_event(Event::WatchlistFinance(
+                "US/AAPL".into(), FinanceTab::Income, FinancialPeriod::Year, Ok(data),
+            ), cx);
+        }));
+        draw(cx);
+        assert!(cx.debug_bounds("watchlist-finance-data").is_some());
+    }
+
+    #[gpui::test]
+    fn stock_order_tabs_follow_the_selected_instrument_and_history_range(cx: &mut TestAppContext) {
+        use gpui_kit::{component::Root, test::{TestQueryExt as _, TestWindowExt as _}};
+        use lb_client::{OrderBatch, OrderQuery};
+        use crate::workspace::{LbWorkspace, NavSection};
+
+        let (_home, _guard) = crate::ui_tests::sandbox_home();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            cx.set_global(crate::prefs::AppPrefs::default());
+        });
+        let (commands, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let store = cx.update(|cx| cx.new(|cx| {
+            let mut store = QuoteStoreEntity::new_with_credentials_path(Err("offline test"), cx).unwrap();
+            store.live_commands = commands;
+            store.selected_symbol = "US/AAPL".into();
+            store
+        }));
+        let view_store = store.clone();
+        let mut stock_dock = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| LbWorkspace::new(view_store, window, cx));
+            workspace.update(cx, |view, cx| view.navigate_to(NavSection::Stock, cx));
+            stock_dock = Some(workspace.read(cx).stock_dock().clone());
+            Root::new(workspace, window, cx)
+        });
+        let stock_dock = stock_dock.unwrap();
+        cx.simulate_resize(gpui::size(gpui::px(1460.), gpui::px(940.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.render_frame(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+        };
+        let click = |cx: &mut gpui::VisualTestContext, label: &str| {
+            let point = cx.update(|window, _| window.find_by_label(label).bounds().center());
+            cx.simulate_click(point, Default::default());
+            draw(cx);
+        };
+        let mut next_request = |ticker: &str, period| {
+            let (symbol, query, output) = std::iter::from_fn(|| requests.try_recv().ok()).find_map(|command| {
+                match command {
+                    Command::StockOrders { symbol, query, output } => Some((symbol, query, output)),
+                    _ => None,
+                }
+            }).expect("expected an order request");
+            assert_eq!(symbol, ticker);
+            assert_eq!(query, period);
+            output
+        };
+        draw(cx);
+        click(cx, "当日订单");
+        let reply = next_request("US/AAPL", OrderQuery::Today);
+        let batch = serde_json::from_value(serde_json::json!({"orders":[{
+            "order_id":"test-order", "symbol":"AAPL.US", "stock_name":"苹果",
+            "status":"FilledStatus", "side":"Buy", "order_type":"LO", "quantity":"1",
+            "price":"100.00", "executed_quantity":"1", "executed_price":"100.00",
+            "currency":"USD", "time_in_force":"Day", "submitted_at":"1796200000"
+        }]})).unwrap();
+        reply.send(Ok(batch)).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("stock-order-row").is_some());
+
+        cx.update(|_, cx| store.update(cx, |store, cx| store.select_symbol("US/TSLA".into(), cx)));
+        draw(cx);
+        assert!(cx.debug_bounds("stock-order-row").is_none());
+        let reply = next_request("US/TSLA", OrderQuery::Today);
+        reply.send(Ok(OrderBatch { orders: Vec::new(), has_more: false })).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("stock-orders-empty").is_some());
+
+        click(cx, "历史订单");
+        let obsolete = next_request("US/TSLA", OrderQuery::History { days: 90 });
+        click(cx, "近 30 天");
+        assert!(obsolete.is_closed());
+        let reply = next_request("US/TSLA", OrderQuery::History { days: 30 });
+        reply.send(Err(LbError::AccountAuthorizationRequired)).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("stock-orders-auth-required").is_some());
+        assert!(cx.debug_bounds("stock-orders-empty").is_none());
+
+        click(cx, "网格交易");
+        let mut grid_request = |expected_page: u32| {
+            std::iter::from_fn(|| requests.try_recv().ok()).find_map(|command| {
+                match command {
+                    Command::GridOrders { symbol, page, output } => {
+                        assert_eq!(symbol, "US/TSLA");
+                        assert_eq!(page, expected_page);
+                        Some(output)
+                    }
+                    _ => None,
+                }
+            }).expect("expected a grid order request")
+        };
+        let reply = grid_request(1);
+        let batch = serde_json::from_value(serde_json::json!({
+            "grid_order": [{
+                "order_id":"grid-test", "symbol":"TSLA.US", "stock_name":"特斯拉",
+                "status":"Performing", "grid_status":"Performing", "current_base_price":"200",
+                "lower_limit_price":"180", "upper_limit_price":"220", "trigger_times":3,
+                "total_profit_balance":"12.34", "settlement_currency":"USD"
+            }],
+            "has_more":true,
+        })).unwrap();
+        reply.send(Ok(batch)).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("stock-grid-order-row").is_some());
+        click(cx, "下一页");
+        let reply = grid_request(2);
+        reply.send(Ok(lb_client::GridOrderBatch { orders: Vec::new(), has_more: false })).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("stock-orders-empty").is_some());
+
+        cx.update(|_, cx| store.update(cx, |store, cx| {
+            store.session = SessionState::LoggedIn { nickname: String::new() };
+            cx.emit(QuoteStoreUiEvent::SessionChanged);
+        }));
+        draw(cx);
+        let select_account_panel = |cx: &mut gpui::VisualTestContext, name: &str| {
+            cx.update(|window, cx| stock_dock.update(cx, |dock, cx| {
+                use gpui_kit::base::dock::DockPlacement;
+                let panel = dock.layout(DockPlacement::Bottom).unwrap().panels()
+                    .find(|id| dock.panel(*id).is_some_and(|panel| panel.panel_name(cx) == name))
+                    .unwrap();
+                dock.select_panel(panel, window, cx);
+            }));
+            draw(cx);
+        };
+        select_account_panel(cx, "stock-positions");
+        assert_eq!(cx.update(|window, _| window.find_by_label("持仓").selected()), Some(true));
+        draw(cx);
+        assert!(std::iter::from_fn(|| requests.try_recv().ok()).any(|command| matches!(command, Command::Portfolio)));
+        let position = |symbol: &str| Position {
+            symbol: symbol.to_owned(), name: symbol.to_owned(), currency: "USD".into(),
+            quantity: 1., available: 1., cost: 123., last: Some(124.), prev_close: Some(123.),
+            value: Some(124.), today_pnl: Some(1.), today_pct: None,
+            unrealized_pnl: Some(1.), unrealized_pct: None,
+        };
+        cx.update(|_, cx| store.update(cx, |store, cx| {
+            store.apply_live_event(Event::Portfolio(Ok(Portfolio {
+                positions: vec![position("TSLA.US"), position("AAPL.US")], cash: None,
+            })), cx);
+        }));
+        draw(cx);
+        assert!(cx.debug_bounds("stock-position-row").is_some());
+        cx.update(|_, cx| store.update(cx, |store, cx| store.select_symbol("US/NVDA".into(), cx)));
+        draw(cx);
+        assert!(cx.debug_bounds("stock-position-row").is_none());
+        select_account_panel(cx, "stock-trade");
+        assert!(cx.debug_bounds("stock-open-official-trade").is_some());
+    }
+
+    #[gpui::test]
+    fn screener_pages_and_sorts_the_unfiltered_market(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+
+        let (_home, _guard) = crate::ui_tests::sandbox_home();
+        let (sender, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        let store = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            cx.set_global(crate::prefs::AppPrefs::default());
+            cx.new(|cx| {
+                let mut store = QuoteStoreEntity::new_with_credentials_path(Err("offline test"), cx).unwrap();
+                store.live_commands = sender;
+                store.session = SessionState::LoggedIn { nickname: String::new() };
+                let mut catalog = ScreenerStrategies::default();
+                catalog.scope.insert(ScreenerMarket::Us, [
+                    Some(vec![ScopeOption { id: 42, name: "半导体厂商".into() }]),
+                    Some(vec![ScopeOption { id: 71, name: "AI 数据中心".into() }]),
+                ]);
+                store.screener_strategies = RemoteData::Ready(catalog);
+                store
+            })
+        });
+        let from_view = store.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|cx| crate::pages::ScreenerView::new(from_view, window, cx));
+            gpui_kit::component::Root::new(view, window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1522.), gpui::px(1152.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+        };
+        let mut next_query = || {
+            std::iter::from_fn(|| messages.try_recv().ok())
+                .find_map(|command| match command {
+                    Command::ScreenerSearch(request, body) => Some((request, body)),
+                    _ => None,
+                }).expect("选股器应发送查询")
+        };
+        let publish_page = |cx: &mut gpui::VisualTestContext, request, symbol: &str| {
+            let result = ScreenerResult {
+                total: 128,
+                hits: vec![ScreenerHit {
+                    symbol: symbol.into(),
+                    counter_id: format!("ST/US/{symbol}"),
+                    name: format!("公司 {symbol}"),
+                    price: Some("0.0002".into()),
+                    fundamentals: ScreenerFundamentals {
+                        industry: Some("生物科技".into()),
+                        ..Default::default()
+                    },
+                }],
+            };
+            cx.update(|_, cx| store.update(cx, |store, cx| {
+                store.apply_live_event(Event::ScreenerSearch(request, Ok(result)), cx);
+            }));
+            draw(cx);
+        };
+        draw(cx);
+        cx.update(|window, cx| window.click("scr-create-strategy", cx));
+        draw(cx);
+        let (first, body) = next_query();
+        assert_eq!(body["market"], "US");
+        assert_eq!(body["filters"], serde_json::json!([]));
+        assert_eq!(body["page"], 0);
+        assert_eq!(body["size"], 50);
+        assert_eq!(body["sort_by"], 0);
+        assert_eq!(body["sort_order"], 1);
+        publish_page(cx, first, "PAGEONE");
+
+        let click_label = |cx: &mut gpui::VisualTestContext, label| {
+            let position = cx.update(|window, _| window.find_by_label(label).bounds().center());
+            cx.simulate_click(position, Default::default());
+            draw(cx);
+        };
+        click_label(cx, "下一页");
+        let (second, body) = next_query();
+        assert_eq!(body["page"], 1);
+        assert_eq!(body["sort_by"], 0);
+        publish_page(cx, second, "PAGETWO");
+        click_label(cx, "涨跌幅");
+        let (third, body) = next_query();
+        assert_eq!(body["page"], 0);
+        assert_eq!(body["sort_by"], 1);
+        assert_eq!(body["sort_order"], 1);
+        publish_page(cx, third, "DESC");
+        click_label(cx, "涨跌幅 ↓");
+        let (fourth, body) = next_query();
+        assert_eq!(body["page"], 0);
+        assert_eq!(body["sort_order"], 0);
+        publish_page(cx, fourth, "ASC");
+
+        click_label(cx, "行业");
+        let (industry, body) = next_query();
+        let sort_index = body["sort_by"].as_u64().unwrap() as usize;
+        assert_eq!(body["returns"][sort_index], "filter_industry");
+        assert_eq!(body["sort_order"], 0);
+        publish_page(cx, industry, "INDUSTRY");
+        click_label(cx, "下一页");
+        let (industry_page, page_body) = next_query();
+        assert_eq!(page_body["page"], 1);
+        assert_eq!(page_body["returns"][sort_index], "filter_industry");
+        publish_page(cx, industry_page, "INDUSTRYTWO");
+        click_label(cx, "刷新筛选结果");
+        let (_, refresh_body) = next_query();
+        assert_eq!(refresh_body, page_body);
+        for (picker, field, id) in [
+            ("scr-industry-picker", "industries", 42),
+            ("scr-topic-picker", "tags", 71),
+        ] {
+            cx.update(|window, cx| window.within(picker).click("input", cx));
+            draw(cx);
+            for key in ["down", "enter"] {
+                cx.update(|window, cx| window.press(key, cx));
+                draw(cx);
+            }
+            let (request, body) = next_query();
+            assert_eq!(body["page"], 0);
+            assert_eq!(body[field], serde_json::json!([id]));
+            assert_eq!(body["industries"], serde_json::json!([42]));
+            publish_page(cx, request, "FILTERED");
+        }
+        click_label(cx, "主题和概念 AI 数据中心 ×");
+        let (last_query, body) = next_query();
+        assert_eq!(body["tags"], serde_json::json!([]));
+        assert_eq!(body["industries"], serde_json::json!([42]));
+        publish_page(cx, last_query, "RETAINED");
+        for target in ["scr-stock-row-0", "scr-back"] {
+            let center = cx.debug_bounds(target).unwrap().center();
+            cx.simulate_click(center, Default::default());
+            draw(cx);
+        }
+        cx.update(|window, cx| window.within("scr-landing-market").click("input", cx));
+        for key in ["down", "enter"] {
+            draw(cx);
+            cx.update(|window, cx| window.press(key, cx));
+        }
+        draw(cx);
+        cx.update(|window, _| assert_eq!(window.find("scr-landing-market").value(), Some("香港")));
+        assert_eq!(
+            cx.update(|_, cx| store.read(cx).screener_depth_symbol().map(str::to_owned)),
+            Some("RETAINED".to_owned()),
+        );
+    }
+
+    #[gpui::test]
+    fn screener_submits_every_fundamental_range_and_sort(cx: &mut TestAppContext) {
+        use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+        use serde_json::json;
+
+        let (_home, _guard) = crate::ui_tests::sandbox_home();
+        let groups: &[&[&str]] = &[
+            &["filter_pettm", "filter_pbmrq"],
+            &["filter_roe", "filter_netmargin", "filter_roa", "filter_asset_turnover"],
+            &["filter_salesgrowthyoy", "filter_netincomegrowthyoy", "filter_epsgrowthyoy", "filter_assetgrowthyoy"],
+            &["filter_divyld", "filter_dpseps", "filter_fiveyearavgdps", "filter_dpsyoy", "filter_dividend"],
+        ];
+        let indicators: Vec<_> = groups.iter().flat_map(|group| group.iter()).map(|key| {
+            let mut indicator = json!({"key":key, "default_range":{
+                "CN":{"items":[{"name":"沪深测试区间","min":"0.1","max":"0.3"}]},
+                "HK":{"items":[{"name":"港股测试区间","min":"0.5","max":"1"}]}
+            }});
+            if *key == "filter_dividend" {
+                indicator["default_range"]["CN"]["items"].as_array_mut().unwrap()
+                    .push(json!({"name":"无分红","min":"0","max":"0"}));
+            }
+            indicator
+        }).collect();
+        let (sender, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        let store = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            cx.set_global(crate::prefs::AppPrefs::default());
+            cx.new(|cx| {
+                let mut store = QuoteStoreEntity::new_with_credentials_path(Err("offline test"), cx).unwrap();
+                store.session = SessionState::LoggedIn { nickname: String::new() };
+                store.live_commands = sender;
+                store.screener_strategies = RemoteData::Ready(ScreenerStrategies {
+                    indicator_ranges: screener::decode_indicator_ranges(&json!({"groups":[{"indicators":indicators}]})),
+                    ..ScreenerStrategies::default()
+                });
+                store
+            })
+        });
+        let draw = |view: &mut gpui::VisualTestContext| {
+            view.run_until_parked();
+            view.update(|window, cx| window.render_frame(cx));
+        };
+        let take_search = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok()).filter_map(|command| match command {
+                Command::ScreenerSearch(_, body) => Some(body),
+                _ => None,
+            }).last().expect("应发送选股查询")
+        };
+        for (market, code, range, min, max) in [
+            (MarketFilter::Cn, "CN", "沪深测试区间", "0.1", "0.3"),
+            (MarketFilter::Hk, "HK", "港股测试区间", "0.5", "1"),
+        ] {
+            let store = store.clone();
+            let (_, view) = cx.add_window_view(move |window, cx| {
+                let view = cx.new(|cx| {
+                    let mut view = crate::pages::ScreenerView::new(store, window, cx);
+                    view.show_snapshot_market(market, window, cx);
+                    view
+                });
+                gpui_kit::component::Root::new(view, window, cx)
+            });
+            view.simulate_resize(gpui::size(gpui::px(1560.), gpui::px(900.)));
+            draw(view);
+            view.update(|window, cx| window.click("scr-create-strategy", cx));
+            draw(view);
+            let _ = take_search(&mut commands);
+            for (index, keys) in groups.iter().enumerate() {
+                view.update(|window, cx| window.click(("scr-filter-group", index + 2), cx));
+                draw(view);
+                let requested_counts: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+                    .filter_map(|command| match command {
+                        Command::ScreenerIndicatorCount(market, key) if market.code() == code => Some(key),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(requested_counts, *keys);
+                view.update(|window, cx| window.click(("scr-columns", index + 3), cx));
+                draw(view);
+                for &key in *keys {
+                    let choices = if market == MarketFilter::Cn && key == "filter_dividend" {
+                        vec![(range, min, max), ("无分红", "0", "0")]
+                    } else {
+                        vec![(range, min, max)]
+                    };
+                    for (label, lower, upper) in choices {
+                        view.update(|window, cx| window.click(format!("scr-range-{key}"), cx));
+                        draw(view);
+                        let choice = view.update(|window, _| window.find_by_label(label).bounds().center());
+                        view.simulate_click(choice, Default::default());
+                        draw(view);
+                        view.executor().advance_clock(std::time::Duration::from_millis(500));
+                        draw(view);
+                        let body = take_search(&mut commands);
+                        assert_eq!(body["market"], code);
+                        assert_eq!(body["filters"], json!([{"key":key, "min":lower, "max":upper}]));
+                    }
+                    view.update(|window, cx| window.click(key, cx));
+                    draw(view);
+                    let body = take_search(&mut commands);
+                    let sort_index = body["sort_by"].as_u64().unwrap() as usize;
+                    assert_eq!(body["returns"][sort_index], key);
+                    view.update(|window, cx| window.click(format!("scr-range-{key}"), cx));
+                    draw(view);
+                    let all = view.update(|window, _| window.find_by_label("全部").bounds().center());
+                    view.simulate_click(all, Default::default());
+                    draw(view);
+                    view.executor().advance_clock(std::time::Duration::from_millis(500));
+                    draw(view);
+                    assert_eq!(take_search(&mut commands)["filters"], json!([]));
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn screener_creates_filters_and_reopens_a_saved_custom_strategy(cx: &mut TestAppContext) {
+        use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+
+        let (_home, _guard) = crate::ui_tests::sandbox_home();
+        let (sender, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        let store = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            cx.set_global(crate::prefs::AppPrefs::default());
+            cx.new(|cx| {
+                let mut store = QuoteStoreEntity::new_with_credentials_path(Err("offline test"), cx).unwrap();
+                store.session = SessionState::LoggedIn { nickname: String::new() };
+                store.live_commands = sender;
+                let mut catalog = ScreenerStrategies::default();
+                catalog.scope.insert(ScreenerMarket::Hk, [
+                    Some(vec![ScopeOption { id: 42, name: "半导体厂商".into() }]),
+                    Some(vec![ScopeOption { id: 71, name: "AI 数据中心".into() }]),
+                ]);
+                catalog.indicator_ranges = screener::decode_indicator_ranges(&serde_json::json!({
+                    "groups":[{"indicators":[{"key":"filter_prevclose","default_range":{
+                        "HK":{"items":[{"name":"港股低价区间","min":"1.00","max":"20.00"}]},
+                        "CN":{"items":[{"name":"沪深低价区间","min":"5.00","max":"20.00"}]}
+                    }},{"key":"filter_assets","default_range":{
+                        "HK":{"items":[{"name":"港股总资产区间","min":"5","max":"20"}]}
+                    }}]}]
+                }));
+                store.apply_live_event(Event::ScreenerStrategies(catalog), cx);
+                store
+            })
+        });
+        let new_view = |window: &mut gpui::Window, cx: &mut gpui::Context<gpui_kit::component::Root>| {
+            let store = store.clone();
+            let view = cx.new(|cx| {
+                let mut view = crate::pages::ScreenerView::new(store, window, cx);
+                view.show_snapshot_market(MarketFilter::Hk, window, cx);
+                view
+            });
+            gpui_kit::component::Root::new(view, window, cx)
+        };
+        let (_, view) = cx.add_window_view(new_view);
+        view.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+        };
+        let search = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok()).filter_map(|command| match command {
+                Command::ScreenerSearch(id, body) => Some((id, body)),
+                _ => None,
+            }).last().expect("应请求匹配的股票")
+        };
+        draw(view);
+        view.update(|window, cx| window.click("scr-create-strategy", cx));
+        draw(view);
+        let (_, body) = search(&mut commands);
+        assert_eq!(body["market"], "HK");
+        assert_eq!(body["filters"], serde_json::json!([]));
+        for picker in ["scr-industry-picker", "scr-topic-picker"] {
+            view.update(|window, cx| window.within(picker).click("input", cx));
+            for key in ["down", "enter"] {
+                draw(view);
+                view.update(|window, cx| window.press(key, cx));
+            }
+            draw(view);
+        }
+        view.update(|window, cx| window.click(("scr-filter-group", 0_usize), cx));
+        view.update(|window, cx| window.click("scr-price-ranges", cx));
+        draw(view);
+        let price_range = view.update(|window, _| {
+            assert!(window.try_find_by_label("沪深低价区间").is_none());
+            window.find_by_label("港股低价区间").bounds().center()
+        });
+        view.simulate_click(price_range, Default::default());
+        draw(view);
+        view.executor().advance_clock(std::time::Duration::from_millis(500));
+        draw(view);
+        let _ = search(&mut commands);
+        view.update(|window, cx| window.click(("scr-filter-group", 1_usize), cx));
+        draw(view);
+        assert!(std::iter::from_fn(|| commands.try_recv().ok())
+            .any(|command| matches!(command, Command::ScreenerIndicatorCount(ScreenerMarket::Hk, "filter_assets"))));
+        view.update(|_, cx| store.update(cx, |store, cx| {
+            store.apply_live_event(Event::ScreenerIndicatorCount(ScreenerMarket::Hk, "filter_assets", Some(2800)), cx);
+        }));
+        draw(view);
+        assert!(view.debug_bounds("scr-count-filter_assets").is_some());
+
+        view.update(|window, cx| window.click("scr-range-filter_assets", cx));
+        draw(view);
+        let financial_range = view.update(|window, _| {
+            window.find_by_label("港股总资产区间").bounds().center()
+        });
+        view.simulate_click(financial_range, Default::default());
+        draw(view);
+        view.executor().advance_clock(std::time::Duration::from_millis(500));
+        draw(view);
+        let (request, body) = search(&mut commands);
+        assert_eq!(body["industries"], serde_json::json!([42]));
+        assert_eq!(body["tags"], serde_json::json!([71]));
+        assert_eq!(body["filters"], serde_json::json!([
+            {"key":"filter_prevclose","min":"1","max":"20"},
+            {"key":"filter_assets","min":"5","max":"20"},
+        ]));
+
+        view.update(|_, cx| store.update(cx, |store, cx| {
+            store.apply_live_event(Event::ScreenerSearch(request, Ok(ScreenerResult {
+                total: 1,
+                hits: vec![ScreenerHit {
+                    symbol: "1234.HK".into(),
+                    counter_id: "ST/HK/1234".into(),
+                    name: "测试股票".into(),
+                    price: Some("15".into()),
+                    fundamentals: ScreenerFundamentals::default(),
+                }],
+            })), cx);
+        }));
+        draw(view);
+        assert!(view.debug_bounds("scr-stock-row-0").is_some());
+
+        view.update(|window, cx| window.click("scr-save-as", cx));
+        draw(view);
+        view.update(|window, cx| {
+            window.click("scr-strategy-name", cx);
+            window.input("港股自定义筛选", cx);
+            window.click("scr-confirm-save", cx);
+        });
+        draw(view);
+        assert!(view.update(|window, _| window.try_find("scr-save-changes").is_some()));
+        let (_, reopened) = cx.add_window_view(new_view);
+        draw(reopened);
+        reopened.update(|window, cx| window.click(("scr-saved-strategy", 0_usize), cx));
+        draw(reopened);
+        let (_, reopened_body) = search(&mut commands);
+        assert_eq!(reopened_body["market"], "HK");
+        assert_eq!(reopened_body["industries"], body["industries"]);
+        assert_eq!(reopened_body["tags"], body["tags"]);
+        assert_eq!(reopened_body["filters"], body["filters"]);
+
+        let back = reopened.debug_bounds("scr-back").unwrap().center();
+        reopened.simulate_click(back, Default::default());
+        draw(reopened);
+        reopened.update(|window, cx| window.click("scr-create-strategy", cx));
+        draw(reopened);
+        reopened.update(|window, cx| window.click("scr-save-options", cx));
+        draw(reopened);
+        let save_existing = reopened.update(|window, _| window.find_by_label("保存到已有策略").bounds().center());
+        reopened.simulate_click(save_existing, Default::default());
+        draw(reopened);
+        reopened.update(|window, cx| window.click("scr-confirm-save", cx));
+        draw(reopened);
+        assert!(reopened.update(|window, _| window.try_find("scr-existing-strategy").is_some()));
+        reopened.update(|window, cx| window.within("scr-existing-strategy").click("input", cx));
+        for key in ["down", "enter"] {
+            draw(reopened);
+            reopened.update(|window, cx| window.press(key, cx));
+        }
+        draw(reopened);
+        reopened.update(|window, cx| window.click("scr-confirm-save", cx));
+        draw(reopened);
+        assert!(reopened.update(|window, _| window.try_find("scr-existing-strategy").is_none()));
+
+        let (_, saved_again) = cx.add_window_view(new_view);
+        draw(saved_again);
+        assert!(saved_again.update(|window, _| window.try_find(("scr-saved-strategy", 1_usize)).is_none()));
+        saved_again.update(|window, cx| window.click(("scr-saved-strategy", 0_usize), cx));
+        draw(saved_again);
+        let (_, updated_body) = search(&mut commands);
+        for key in ["industries", "tags", "filters"] {
+            assert_eq!(updated_body[key], serde_json::json!([]));
+        }
+    }
+
+    #[gpui::test]
+    fn screener_refresh_updates_only_the_current_market_and_keeps_previous_data_on_failure(cx: &mut TestAppContext) {
+        let (_home, _guard) = crate::ui_tests::sandbox_home();
+        let (sender, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        let strategy = |performance: &str| -> OfficialStrategy {
+            serde_json::from_value(serde_json::json!({
+                "id":"54", "name":"今日大涨股票", "three_months_chg":performance,
+                "filter":{"filters":[{"key":"filter_prevchg","min":"20"}]}
+            })).unwrap()
+        };
+        let store = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            cx.set_global(crate::prefs::AppPrefs::default());
+            cx.new(|cx| {
+                let mut store = QuoteStoreEntity::new_with_credentials_path(Err("offline test"), cx).unwrap();
+                store.session = SessionState::LoggedIn { nickname: String::new() };
+                store.live_commands = sender;
+                store.apply_live_event(Event::ScreenerStrategies(ScreenerStrategies {
+                    hk: vec![strategy("0.3481")],
+                    us: vec![strategy("0.25")],
+                    ..Default::default()
+                }), cx);
+                store
+            })
+        });
+        let view_store = store.clone();
+        let mut entity = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| crate::pages::ScreenerView::new(view_store, window, cx));
+            entity = Some(view.clone());
+            gpui_kit::component::Root::new(view, window, cx)
+        });
+        let entity = entity.unwrap();
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        cx.update(|window, cx| entity.update(cx, |view, cx| {
+            view.show_snapshot_market(MarketFilter::Hk, window, cx);
+        }));
+        draw(cx);
+
+        let requests = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| -> Vec<_> {
+            std::iter::from_fn(|| commands.try_recv().ok()).filter_map(|command| match command {
+                Command::RefreshScreenerStrategies(market) => Some(market),
+                _ => None,
+            }).collect()
+        };
+        assert!(requests(&mut commands).is_empty());
+
+        let click_refresh = |cx: &mut gpui::VisualTestContext| {
+            let position = cx.debug_bounds("scr-refresh-strategies").unwrap().center();
+            cx.simulate_click(position, Default::default());
+            draw(cx);
+        };
+        click_refresh(cx);
+        click_refresh(cx);
+        assert_eq!(requests(&mut commands), [ScreenerMarket::Hk]);
+
+        for result in [Ok(vec![strategy("-0.3652")]), Err("网络请求失败".to_owned())] {
+            let failed = result.is_err();
+            cx.update(|_, cx| store.update(cx, |store, cx| {
+                store.apply_live_event(Event::ScreenerStrategiesRefreshed(ScreenerMarket::Hk, result), cx);
+                let catalog = store.screener_strategies().value().unwrap();
+                assert_eq!(catalog.for_market(ScreenerMarket::Hk)[0].three_month_return(), Some(-0.3652));
+                assert_eq!(catalog.for_market(ScreenerMarket::Us)[0].three_month_return(), Some(0.25));
+                assert_eq!(store.screener_strategy_refresh_status(ScreenerMarket::Hk),
+                    (false, failed.then_some("网络请求失败")));
+            }));
+            draw(cx);
+            if !failed {
+                click_refresh(cx);
+                assert_eq!(requests(&mut commands), [ScreenerMarket::Hk]);
+            }
+        }
+
+        cx.update(|_, cx| entity.update(cx, |view, cx| view.refresh_landing_strategies(cx)));
+        assert!(requests(&mut commands).is_empty());
+        cx.update(|_, cx| {
+            store.update(cx, |store, _| {
+                store.screener_strategy_refresh.get_mut(&ScreenerMarket::Hk).unwrap().last_attempt =
+                    Some(Instant::now() - SCREENER_STRATEGY_REFRESH);
+            });
+            entity.update(cx, |view, cx| view.refresh_landing_strategies(cx));
+        });
+        assert_eq!(requests(&mut commands), [ScreenerMarket::Hk]);
     }
 
     #[gpui::test]
@@ -2487,6 +3534,7 @@ mod market_page_tests {
         }));
         let from_view = store.clone();
         let (_, cx) = cx.add_window_view(move |window, cx| crate::pages::ScreenerView::new(from_view, window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1180.), gpui::px(620.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("screener-depth-preview").is_some());
@@ -2498,7 +3546,7 @@ mod market_page_tests {
         let mut detail = None;
         while let Ok(command) = commands.try_recv() {
             match command {
-                Command::RecentTrades { symbol, output } => {
+                Command::RecentTrades { symbol, output, .. } => {
                     assert_eq!(symbol, "US/AAPL");
                     trades = Some(output);
                 }
@@ -2517,16 +3565,71 @@ mod market_page_tests {
             "ask_depths": [{"price": "351.970", "price_level": 1, "volume": "40"}]
         })).unwrap();
         assert!(detail.expect("选股器右栏自动请求扩展报价").send(ScreenerQuotePreview {
-            detail: Ok(quote), topics: Some(Topics::default()),
+            detail: Ok(quote),
         }).is_ok());
-        trades.expect("选股器右栏自动请求逐笔成交").send(Ok(vec![lb_client::proto::quote::Trade {
-            price: "351.970".into(), volume: 40, timestamp: 1796221120, ..Default::default()
-        }])).unwrap();
+        let trade_rows = (0..30).map(|offset| lb_client::RecentTrade {
+            trade: lb_client::proto::quote::Trade {
+                price: "351.970".into(), volume: 40, timestamp: 1796221120 - offset, ..Default::default()
+            },
+            exchange_id: None,
+        }).collect();
+        trades.expect("选股器右栏自动请求逐笔成交").send(Ok(trade_rows)).unwrap();
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("scr-session-quote").is_some());
         assert!(cx.debug_bounds("depth-imbalance").is_some());
         assert!(cx.debug_bounds("recent-trades-summary").is_some());
+
+        let assert_preview_scroll = |cx: &mut gpui::VisualTestContext, body: &'static str| {
+            let quote_top = cx.debug_bounds("scr-preview-quote-header").unwrap().top();
+            let tabs = cx.debug_bounds("scr-preview-tab-news").unwrap();
+            let card_top = cx.debug_bounds("scr-preset-gainers").unwrap().top();
+            let content_top = cx.debug_bounds(body).unwrap().top();
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(tabs.center().x, tabs.bottom() + gpui::px(64.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds(body).unwrap().top() < content_top, "{body} 应独立滚动");
+            assert_eq!(cx.debug_bounds("scr-preview-quote-header").unwrap().top(), quote_top);
+            assert_eq!(cx.debug_bounds("scr-preview-tab-news").unwrap(), tabs);
+            assert_eq!(cx.debug_bounds("scr-preset-gainers").unwrap().top(), card_top);
+        };
+        assert_preview_scroll(cx, "screener-depth-preview");
+
+        let request_news = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+                Command::StockNews { symbol, output } => {
+                    assert_eq!(symbol, "US/AAPL");
+                    Some(output)
+                }
+                _ => None,
+            }).expect("选股器应请求当前预览股票的资讯")
+        };
+        let click = |target, cx: &mut gpui::VisualTestContext| {
+            let center = cx.debug_bounds(target).unwrap().center();
+            cx.simulate_click(center, Default::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        click("scr-preview-tab-news", cx);
+        let reply = request_news(&mut commands);
+        let articles: Vec<_> = (0..24).map(|offset| serde_json::json!({
+            "title": format!("苹果快讯 {offset}"),
+            "counter_ids": ["ST/US/AAPL"], "post_source": {"name": "测试资讯源"},
+            "published_at": 1796380337 - offset,
+        })).collect();
+        let news = serde_json::from_value(serde_json::json!({"articles": articles})).unwrap();
+        assert!(reply.send(Ok(news)).is_ok());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("stock-news-item").is_some());
+        assert!(cx.debug_bounds("recent-trades-summary").is_none());
+        assert_preview_scroll(cx, "stock-news-item");
+        click("scr-refresh-news", cx);
+        assert!(!request_news(&mut commands).is_closed());
 
         let toggle = cx.debug_bounds("scr-landing-ctl-toggle").unwrap().center();
         cx.simulate_click(toggle, Default::default());
@@ -2586,8 +3689,8 @@ mod market_page_tests {
         draw(cx);
         let [top, industry, quotes] = heights(cx);
         let total = top + industry + quotes;
-        assert!((top / total - 0.4652).abs() < 0.01);
-        assert!((industry / total - 0.3074).abs() < 0.01);
+        assert!((top / total - 0.27).abs() < 0.01);
+        assert!((industry / total - 0.36).abs() < 0.01);
         drag(cx, 0, 100.);
         let [more_top, less_industry, same_quotes] = heights(cx);
         assert!(more_top > top + gpui::px(80.));
@@ -2612,7 +3715,7 @@ mod market_page_tests {
         draw(cx);
         drag(cx, 0, 280.);
         let [top, industry, quotes] = heights(cx);
-        assert!(top >= gpui::px(146.) && industry >= gpui::px(84.) && quotes >= gpui::px(110.));
+        assert!(top >= gpui::px(200.) && industry >= gpui::px(84.) && quotes >= gpui::px(110.));
         assert!(top + industry + quotes <= gpui::px(600.));
     }
 
@@ -2668,7 +3771,7 @@ mod market_page_tests {
         let market_button = cx.debug_bounds("sidebar-nav-Market").unwrap().center();
         cx.simulate_click(market_button, Default::default());
         draw(cx);
-        for button in ["mkt-top-Sh", "mkt-idx-IX/SH/000016"] {
+        for button in ["mkt-top-Cn", "mkt-idx-IX/SH/000016"] {
             cx.update(|window, cx| window.click(button, cx));
             draw(cx);
         }
@@ -2720,8 +3823,7 @@ mod market_page_tests {
             Command::IndexTimeline(symbol) if symbol == "IX/HK/HSI"
         )));
         for (button, present, absent) in [
-            ("mkt-board-MainBoard", "mkt-row-600519.SH", "mkt-row-688001.SH"),
-            ("mkt-board-TechGrowth", "mkt-row-688001.SH", "mkt-row-600519.SH"),
+            ("mkt-board-StarMarket", "mkt-row-688001.SH", "mkt-row-600519.SH"),
             ("mkt-board-Indexes", "mkt-row-IX/SH/000016", "mkt-row-688001.SH"),
         ] {
             cx.update(|window, cx| window.click(button, cx));
@@ -2757,7 +3859,7 @@ mod market_page_tests {
         assert_eq!(cx.update(|_, cx| store.read(cx).selected_symbol().to_owned()), "IX/SH/000001");
         cx.update(|window, cx| window.click("tb-nav-back", cx));
         draw(cx);
-        cx.update(|window, cx| window.click("mkt-board-TechGrowth", cx));
+        cx.update(|window, cx| window.click("mkt-board-StarMarket", cx));
         draw(cx);
         cx.update(|window, cx| {
             window.click("mkt-row-688001.SH", cx);
@@ -2843,7 +3945,7 @@ mod market_page_tests {
             cx.update(|window, cx| window.render_frame(cx));
         };
         draw(cx);
-        cx.update(|window, cx| window.click("mkt-top-Sh", cx));
+        cx.update(|window, cx| window.click("mkt-top-Cn", cx));
         let stocks: Vec<_> = (0..76).map(|index| serde_json::json!({
             "counter_id": format!("ST/SH/688{index:03}"), "name": format!("标的 {index}"),
             "last_done": "20", "prev_close": "19", "chg": "0.05", "market_cap": index + 1,
@@ -2886,6 +3988,21 @@ mod market_page_tests {
         let status_column = cx.debug_bounds("mkt-quote-column-30").expect("rightmost column");
         assert!(status_column.left() < gpui::px(1565.));
         assert!(cx.debug_bounds("mkt-quote-column-2").is_some());
+
+        cx.update(|window, cx| window.click("mkt-board-StockConnect", cx));
+        draw(cx);
+        assert_eq!(cx.update(|_, cx| view.read(cx).quote_table_rows(cx)), 0);
+        assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+            command, Command::Heatmap(market) if market == HEATMAP_CN_CONNECT
+        )));
+        let connected = heatmap::decode(serde_json::json!({"items": [
+            {"name": "银行", "stocks": [{"counter_id": "ST/SZ/000001", "name": "平安银行", "market_cap": 100}]}
+        ]})).unwrap();
+        cx.update(|_, cx| store.update(cx, |store, cx| {
+            store.apply_live_event(Event::Heatmap(HEATMAP_CN_CONNECT.into(), Some(connected)), cx);
+        }));
+        draw(cx);
+        assert_eq!(cx.update(|_, cx| view.read(cx).quote_table_rows(cx)), 1);
     }
 
     #[gpui::test]
@@ -2930,7 +4047,7 @@ mod market_page_tests {
             }
         };
         draw(cx);
-        cx.update(|window, cx| window.click("mkt-top-Sh", cx));
+        cx.update(|window, cx| window.click("mkt-top-Cn", cx));
         cx.update(|window, cx| window.click("mkt-subtab-Heatmap", cx));
         draw(cx);
         let canvas = cx.debug_bounds("heatmap-canvas").expect("heatmap canvas");
@@ -2979,7 +4096,7 @@ mod market_page_tests {
         }));
         draw(cx);
         assert!(cx.debug_bounds("hm-stock-ST/HK/700").is_some());
-        cx.update(|window, cx| window.click("mkt-top-Sz", cx));
+        cx.update(|window, cx| window.click("mkt-top-Cn", cx));
         draw(cx);
         assert!(cx.debug_bounds("hm-stock-ST/HK/700").is_none());
         assert!(cx.debug_bounds("hm-stock-ST/SH/600519").is_some());
@@ -3058,7 +4175,7 @@ mod market_page_tests {
         assert!(cx.debug_bounds("market-sector-row-BK/US/IN00336").is_some());
         assert!(cx.debug_bounds("market-sector-row-BK/US/CP00079").is_none());
         assert!(cx.debug_bounds("market-sector-detail").is_none());
-        cx.update(|window, cx| window.click("mkt-top-Sh", cx));
+        cx.update(|window, cx| window.click("mkt-top-Cn", cx));
         draw(cx);
         assert!(cx.update(|window, _| window.try_find("mkt-sector-concept").is_none()));
     }
@@ -3102,7 +4219,7 @@ mod market_page_tests {
         cx.simulate_resize(gpui::size(gpui::px(1565.), gpui::px(1001.)));
         cx.update(|window, cx| {
             window.render_frame(cx);
-            window.click("mkt-top-Sh", cx);
+            window.click("mkt-top-Cn", cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.render_frame(cx));
@@ -3266,7 +4383,7 @@ mod market_page_tests {
             store.apply_live_event(Event::IndexConstituents(code.into(), Some(IndexConstituents::default())), cx);
         }));
 
-        cx.update(|window, cx| window.click("mkt-top-Sz", cx));
+        cx.update(|_, cx| view.update(cx, |view, cx| view.debug_show_sectors(MarketFilter::Sz, false, cx)));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(commands.try_recv().is_err(), "沪深复用已加载的合并行业列表");
@@ -3342,13 +4459,13 @@ mod finance_calendar_tests {
         let entry = |counter_id| serde_json::from_value(serde_json::json!({"counter_id": counter_id})).unwrap();
         cx.update(|window, _| {
             assert_eq!(window.find("mkt-top-Us").checked(), Some(true));
-            assert_eq!(window.find("mkt-top-Sh").checked(), Some(false));
+            assert_eq!(window.find("mkt-top-Cn").checked(), Some(false));
         });
         let mut previous_request = us;
         let mut previous_tab = "mkt-top-Us";
         for (tab, market, counter, row) in [
             ("mkt-top-Hk", MarketFilter::Hk, "ST/HK/700", "fc-row-ST/HK/700"),
-            ("mkt-top-Sz", MarketFilter::Sz, "ST/SZ/000001", "fc-row-ST/SZ/000001"),
+            ("mkt-top-Sg", MarketFilter::Sg, "ST/SG/D05", "fc-row-ST/SG/D05"),
         ] {
             cx.update(|window, cx| window.click(tab, cx));
             draw(cx);
@@ -3372,17 +4489,17 @@ mod finance_calendar_tests {
             assert_eq!(cx.debug_bounds("fc-row-ST/HK/700").is_some(), market == MarketFilter::Hk);
             assert!(cx.debug_bounds(row).is_some());
         }
-        cx.update(|window, cx| window.click("mkt-top-Sh", cx));
+        cx.update(|window, cx| window.click("mkt-top-Cn", cx));
         draw(cx);
         cx.update(|window, _| {
-            assert_eq!(window.find("mkt-top-Sh").checked(), Some(true));
+            assert_eq!(window.find("mkt-top-Cn").checked(), Some(true));
             assert_eq!(window.find(previous_tab).checked(), Some(false));
         });
-        assert!(cx.debug_bounds("fc-row-ST/SZ/000001").is_none());
+        assert!(cx.debug_bounds("fc-row-ST/SG/D05").is_none());
         let sh = std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
-            Command::FinanceCalendarWeek(request, MarketFilter::Sh, _, _) => Some(request),
+            Command::FinanceCalendarWeek(request, MarketFilter::Cn, _, _) => Some(request),
             _ => None,
-        }).expect("expected the Shanghai calendar request after clicking its tab");
+        }).expect("expected the Shanghai and Shenzhen calendar request after clicking its tab");
         assert_ne!(previous_request, sh);
         let days = vec![
             CalendarDay { date: "2026-12-01".into(), count: 3, infos: vec![entry("ST/SH/600001"), entry("ST/SH/600011"), entry("ST/SH/600021")] },
@@ -3406,7 +4523,7 @@ mod finance_calendar_tests {
         assert!(cx.debug_bounds("fc-row-ST/SH/600001").is_some());
         assert!(cx.debug_bounds("fc-row-ST/SH/600002").is_some());
         assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
-            Command::FinanceCalendarDay(request, MarketFilter::Sh, date, 2) if request == sh && date == "2026-12-02"
+            Command::FinanceCalendarDay(request, MarketFilter::Cn, date, 2) if request == sh && date == "2026-12-02"
         )));
         cx.update(|_, cx| store.update(cx, |store, cx| {
             let date = "2026-12-02".to_owned();
@@ -3461,7 +4578,7 @@ mod finance_calendar_tests {
         cx.update(|window, cx| window.click("fc-more-2026-12-03", cx));
         draw(cx);
         assert!(std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(command,
-            Command::FinanceCalendarDay(request, MarketFilter::Sh, date, 6) if request == sh && date == "2026-12-03"
+            Command::FinanceCalendarDay(request, MarketFilter::Cn, date, 6) if request == sh && date == "2026-12-03"
         )));
         cx.update(|_, cx| store.update(cx, |store, cx| {
             let date = "2026-12-03".to_owned();

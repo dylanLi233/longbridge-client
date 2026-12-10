@@ -20,13 +20,14 @@ use crate::{
     prefs::{
         change_color, format_change_percent, format_compact_cn, market_badge, trade_status_label,
     },
-    store::{QuoteStoreEntity, QuoteStoreUiEvent, RemoteData, ScreenerQuoteDetail},
+    store::{QuoteStoreEntity, QuoteStoreUiEvent, RemoteData, STOCK_QUOTE_DETAIL_REFRESH, ScreenerQuoteDetail},
 };
 
 pub struct QuoteDetailPanel {
     store: Entity<QuoteStoreEntity>,
     focus_handle: FocusHandle,
     field_columns: usize,
+    refresh_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -45,6 +46,12 @@ impl gpui_kit::base::dock::Panel for QuoteDetailPanel {
 
     fn closable(&self, _: &App) -> bool {
         false
+    }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, _: &mut Context<Self>) {
+        if !active {
+            self.refresh_task = None;
+        }
     }
 }
 
@@ -90,6 +97,7 @@ impl QuoteDetailPanel {
             store,
             focus_handle,
             field_columns: 1,
+            refresh_task: None,
             _subscriptions: vec![sub],
         }
     }
@@ -155,6 +163,36 @@ fn detail_row(label: &'static str, value: &str, color: Hsla, cx: &App) -> Div {
         )
 }
 
+fn extended_hours_row(detail: &ScreenerQuoteDetail, symbol: &str, cx: &App) -> Option<Div> {
+    let (session, price, timestamp, close) = detail.extended_hours_quote()?;
+    let timestamp = jiff::Timestamp::from_second(timestamp).ok()?;
+    let ny = jiff::tz::TimeZone::get("America/New_York").ok()?;
+    let eastern = ny.to_datetime(timestamp);
+    let time = eastern.strftime("%H:%M:%S");
+    let change = close.map(|close| price - close);
+    let amount_color = change.map_or(cx.theme().foreground, |change| change_color(change, symbol, cx));
+
+    Some(h_flex()
+        .gap_2()
+        .flex_wrap()
+        .items_baseline()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .debug_selector(|| "stock-quote-extended-hours".into())
+        .child(session)
+        .child(
+            h_flex()
+                .gap_2()
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_color(amount_color)
+                .child(format!("{price:.3}"))
+                .when_some(close.zip(change), |row, (close, change)| {
+                    row.child(format!("{change:+.3}  {:+.2}%", change / close * 100.))
+                }),
+        )
+        .child(format!("{time} 美东")))
+}
+
 fn quote_value(value: &str) -> String {
     if value.is_empty() {
         "—".to_owned()
@@ -188,6 +226,22 @@ impl Render for QuoteDetailPanel {
             });
         }
         let store = self.store.read(cx);
+        let track_extended_hours = store.logged_in() && lb_client::desktop_counter_id(&symbol).starts_with("ST/US/");
+        if track_extended_hours && self.refresh_task.is_none() {
+            let executor = cx.background_executor().clone();
+            self.refresh_task = Some(cx.spawn(async move |panel, cx| {
+                loop {
+                    executor.timer(STOCK_QUOTE_DETAIL_REFRESH).await;
+                    if panel.update(cx, |panel, cx| {
+                        panel.store.update(cx, QuoteStoreEntity::refresh_us_stock_quote_detail);
+                    }).is_err() {
+                        break;
+                    }
+                }
+            }));
+        } else if !track_extended_hours {
+            self.refresh_task = None;
+        }
         let state = store.stock_quote_detail();
         let detail = state.value().and_then(|result| result.as_deref().ok());
         let quote = store.selected_quote().cloned().or_else(|| {
@@ -311,6 +365,15 @@ impl Render for QuoteDetailPanel {
         add_metrics(&["总市值", "流通市值", "时段均价"], &mut activity);
         let mut valuation = Vec::new();
         add_metrics(&["市盈率 (TTM)", "市净率", "股息率"], &mut valuation);
+        if let Some(detail) = detail {
+            let [total_shares, circulating_shares, eps, bps] = detail.stock_quote_fundamentals();
+            activity.extend([total_shares, circulating_shares].into_iter().filter_map(
+                |(label, value)| Some((label, format!("{}股", format_compact_cn(value?)), foreground)),
+            ));
+            valuation.extend([eps, bps].into_iter().filter_map(
+                |(label, value)| Some((label, format!("{:.2}", value?), foreground)),
+            ));
+        }
         let mut trading = Vec::new();
         add_metrics(&["量比", "换手率"], &mut trading);
         if let Some(amplitude) = amplitude {
@@ -419,6 +482,7 @@ impl Render for QuoteDetailPanel {
                             )
                             .child(div().min_w_0().truncate().text_xs().child(change_text)),
                     )
+                    .children(detail.and_then(|detail| extended_hours_row(detail, &symbol, cx)))
                     .child(
                         div()
                             .text_xs()

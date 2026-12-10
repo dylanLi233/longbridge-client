@@ -10,7 +10,6 @@
 use lb_client::{LbClient, RestResponse};
 use lb_contract::{Depth, PriceLevel};
 
-use super::{Topics, topics};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -24,17 +23,28 @@ pub struct ScreenerFundamentals {
     pub float_fraction: f64,
     pub debt_in_hundred_millions: f64,
     pub debt_ratio: f64,
+    pub assets_in_hundred_millions: Option<f64>,
+    pub leverage: Option<f64>,
+    pub book_value_per_share: Option<f64>,
+    pub book_value_growth: Option<f64>,
+    pub revenue_in_hundred_millions: Option<f64>,
+    pub net_income_in_hundred_millions: Option<f64>,
+    pub earnings_per_share: Option<f64>,
     pub return_on_equity: f64,
     pub net_margin: f64,
     pub profit_growth: f64,
     pub revenue_growth: f64,
     pub earnings_per_share_growth: f64,
     pub dividend_growth: f64,
+    pub return_on_assets: Option<f64>,
+    pub asset_turnover: Option<f64>,
+    pub asset_growth: Option<f64>,
+    pub dividend_payout: Option<f64>,
+    pub five_year_average_dividend: Option<f64>,
+    pub dividend_per_share: Option<f64>,
     pub month_change: f64,
     pub year_change: f64,
-    /// 官方指标里直接给的行情（构造 Quote 用）：价格 / 涨跌幅(百分点) / 成交额(元) / 成交量
-    #[cfg_attr(test, serde(default))]
-    pub last_price: f64,
+    /// 官方指标里直接给的行情：涨跌幅（百分点）、成交额（元）、成交量。
     #[cfg_attr(test, serde(default))]
     pub change: f64,
     #[cfg_attr(test, serde(default))]
@@ -43,17 +53,19 @@ pub struct ScreenerFundamentals {
     pub volume: f64,
     #[cfg_attr(test, serde(default))]
     pub deepseek_concept: bool,
+    #[cfg_attr(test, serde(default))]
+    pub industry: Option<String>,
 }
 
 pub(crate) struct ScreenerQuotePreview {
     pub(crate) detail: Result<ScreenerQuoteDetail, String>,
-    pub(crate) topics: Option<Topics>,
 }
 
 impl ScreenerQuotePreview {
     pub(super) async fn load(client: &LbClient, symbol: &str) -> Self {
-        let (detail, topics) = tokio::join!(ScreenerQuoteDetail::load(client, symbol), topics::load(client, symbol));
-        Self { detail: detail.map_err(|error| error.to_string()), topics: topics.ok() }
+        Self {
+            detail: ScreenerQuoteDetail::load(client, symbol).await.map_err(|error| error.to_string()),
+        }
     }
 }
 
@@ -71,6 +83,9 @@ pub(crate) struct ScreenerQuoteDetail {
     pub(crate) timestamp: Option<String>,
     market_price: Option<String>,
     market_timestamp: Option<String>,
+    trade_status: Option<u32>,
+    pretrade_close: Option<String>,
+    posttrade_close: Option<String>,
     market_amount: Option<String>,
     market_balance: Option<String>,
     total_shares: Option<String>,
@@ -115,6 +130,26 @@ impl ScreenerQuoteDetail {
         Some((positive(self.market_price.as_deref())?, self.market_timestamp.as_deref()?.parse().ok()?))
     }
 
+    pub(crate) fn is_pre_market(&self) -> bool {
+        self.counter_id.starts_with("ST/US/") && self.trade_status == Some(201)
+    }
+
+    pub(crate) fn extended_hours_quote(&self) -> Option<(&'static str, f64, i64, Option<f64>)> {
+        if !self.counter_id.starts_with("ST/US/") {
+            return None;
+        }
+        let (session, close) = match self.trade_status? {
+            201 => ("盘前", &self.pretrade_close),
+            203 => ("盘后", &self.posttrade_close),
+            _ => return None,
+        };
+        let (price, timestamp) = self.market_price()?;
+        if timestamp <= 0 {
+            return None;
+        }
+        Some((session, price, timestamp, positive(close.as_deref())))
+    }
+
     pub(crate) fn depth_label(&self) -> Option<&str> {
         self.available_levels.first().map(String::as_str)
     }
@@ -146,6 +181,18 @@ impl ScreenerQuoteDetail {
             ("52 周高", positive_field(&self.year_high)),
             ("52 周低", positive_field(&self.year_low)),
             ("时段均价", positive_field(&self.market_balance).zip(positive_field(&self.market_amount)).map(|(value, quantity)| value / quantity)),
+        ]
+    }
+
+    pub(crate) fn stock_quote_fundamentals(&self) -> [(&'static str, Option<f64>); 4] {
+        let number = |value: &Option<String>| {
+            value.as_deref()?.parse::<f64>().ok().filter(|value| value.is_finite())
+        };
+        [
+            ("总股本", positive(self.total_shares.as_deref())),
+            ("流通股本", positive(self.circulating_shares.as_deref())),
+            ("每股收益 (TTM)", number(&self.eps_ttm)),
+            ("每股净资产", number(&self.bps)),
         ]
     }
 }
@@ -207,6 +254,7 @@ impl OfficialStrategy {
 
     pub(crate) fn risk_label(&self) -> Option<&'static str> {
         match num(&self.risk)? {
+            1. => Some("低"),
             2. => Some("中"),
             3. => Some("高"),
             _ => None,
@@ -230,6 +278,7 @@ pub struct ScreenerHit {
     /// 用户口径 symbol（`700.HK` / `US/AAPL` / `600519.SH`），由 counter_id 转
     pub symbol: String,
     pub name: String,
+    pub price: Option<String>,
     /// 官方 indicators → 项目内 `ScreenerFundamentals`（已换算单位）
     pub fundamentals: ScreenerFundamentals,
 }
@@ -240,8 +289,25 @@ pub struct ScreenerResult {
     pub hits: Vec<ScreenerHit>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct ScopeOption {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ScreenerIndicatorRange {
+    pub name: String,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+type IndicatorRanges = std::collections::HashMap<String, std::collections::HashMap<String, Vec<ScreenerIndicatorRange>>>;
+
 #[derive(Clone, Debug, Default)]
 pub struct ScreenerStrategies {
+    pub scope: std::collections::HashMap<ScreenerMarket, [Option<Vec<ScopeOption>>; 2]>,
+    pub(crate) indicator_ranges: IndicatorRanges,
     pub cn: Vec<OfficialStrategy>,
     pub hk: Vec<OfficialStrategy>,
     pub sg: Vec<OfficialStrategy>,
@@ -256,6 +322,15 @@ impl ScreenerStrategies {
             ScreenerMarket::Sg => &self.sg,
             ScreenerMarket::Us => &self.us,
         }
+    }
+
+    pub(super) fn replace_market(&mut self, market: ScreenerMarket, strategies: Vec<OfficialStrategy>) {
+        *match market {
+            ScreenerMarket::Cn => &mut self.cn,
+            ScreenerMarket::Hk => &mut self.hk,
+            ScreenerMarket::Sg => &mut self.sg,
+            ScreenerMarket::Us => &mut self.us,
+        } = strategies;
     }
 }
 
@@ -301,7 +376,7 @@ pub fn search_body(
     })
 }
 
-/// 结果表要的指标。覆盖 model 的 19 个 Metric 所需 + 行业。
+/// 结果表和排序共用的字段顺序。新增字段加在末尾以保持既有排序索引。
 pub const DEFAULT_RETURNS: &[&str] = &[
     "filter_prevclose",
     "filter_prevchg",
@@ -324,25 +399,109 @@ pub const DEFAULT_RETURNS: &[&str] = &[
     "filter_divyld",
     "filter_dpsyoy",
     "filter_industry",
+    "filter_assets",
+    "filter_leverage",
+    "filter_bpsmrq",
+    "filter_bpsgrowthyoy",
+    "filter_sales",
+    "filter_netincome",
+    "filter_epsttm",
+    "filter_roa",
+    "filter_asset_turnover",
+    "filter_assetgrowthyoy",
+    "filter_dpseps",
+    "filter_fiveyearavgdps",
+    "filter_dividend",
 ];
 
+pub(super) async fn load_market_strategies(
+    client: &LbClient,
+    market: ScreenerMarket,
+) -> Result<Vec<OfficialStrategy>, String> {
+    let response = client.screener_strategies(market.code()).await
+        .map_err(|error| super::live::session_error_detail(&error))?;
+    let strategies = decode_strategies(&response.data);
+    if strategies.is_empty() {
+        return Err("服务端未返回可用的预设策略".to_owned());
+    }
+    Ok(strategies)
+}
+
 pub(super) async fn load_strategies(client: &LbClient) -> ScreenerStrategies {
-    let load = |market: &'static str| async move {
-        match client.screener_strategies(market).await {
-            Ok(response) => decode_strategies(&response.data),
-            Err(error) => {
-                eprintln!("选股器策略（{market}）加载失败：{error}");
-                Vec::new()
-            }
+    let load = |market: ScreenerMarket| async move {
+        load_market_strategies(client, market).await.unwrap_or_else(|error| {
+            eprintln!("选股器策略（{}）加载失败：{error}", market.code());
+            Vec::new()
+        })
+    };
+    async fn options(client: &LbClient, market: ScreenerMarket, endpoint: &str, key: &str) -> Option<Vec<ScopeOption>> {
+        let response = client.get_raw(endpoint, &[("market", market.code())]).await.ok()?;
+        let data = response.data.get("data").unwrap_or(&response.data);
+        serde_json::from_value(data.get(key)?.clone()).ok()
+    }
+    let catalog = |market: ScreenerMarket| async move {
+        let (strategies, industries, topics) = tokio::join!(
+            load(market),
+            options(client, market, "/v1/calc/filter/industry/config", "industries"),
+            options(client, market, "/v1/calc/filter/tag/config", "tags"),
+        );
+        (strategies, (market, [industries, topics]))
+    };
+    let ((cn, a), (hk, b), (sg, c), (us, d), indicators) = tokio::join!(
+        catalog(ScreenerMarket::Cn), catalog(ScreenerMarket::Hk),
+        catalog(ScreenerMarket::Sg), catalog(ScreenerMarket::Us),
+        client.screener_indicator_config(),
+    );
+    let indicator_ranges = indicators.map(|response| decode_indicator_ranges(&response.data)).unwrap_or_default();
+    ScreenerStrategies { cn, hk, sg, us, scope: [a, b, c, d].into_iter().collect(), indicator_ranges }
+}
+
+pub(super) fn decode_indicator_ranges(data: &Value) -> IndicatorRanges {
+    let bound = |value: &Value| {
+        if value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty()) {
+            Some(None)
+        } else {
+            num(value).map(Some)
         }
     };
-    let (cn, hk, sg, us) = tokio::join!(
-        load(ScreenerMarket::Cn.code()),
-        load(ScreenerMarket::Hk.code()),
-        load(ScreenerMarket::Sg.code()),
-        load(ScreenerMarket::Us.code()),
-    );
-    ScreenerStrategies { cn, hk, sg, us }
+    data["groups"].as_array().into_iter().flatten()
+        .flat_map(|group| group["indicators"].as_array().into_iter().flatten())
+        .filter_map(|indicator| {
+            let key = indicator["key"].as_str()?;
+            if !DEFAULT_RETURNS.contains(&key) {
+                return None;
+            }
+            let markets = indicator["default_range"].as_object()?.iter().filter_map(|(market, config)| {
+                let ranges: Vec<_> = config["items"].as_array()?.iter().filter_map(|item| {
+                    let name = item["name"].as_str()?.trim();
+                    let min = bound(&item["min"])?;
+                    let max = bound(&item["max"])?;
+                if name.is_empty() || (min.is_none() && max.is_none())
+                    || min.zip(max).is_some_and(|(min, max)| min > max || (min == max && min != 0.0))
+                {
+                        return None;
+                    }
+                    Some(ScreenerIndicatorRange { name: name.to_owned(), min, max })
+                }).collect();
+                (!ranges.is_empty()).then(|| (market.clone(), ranges))
+            }).collect();
+            Some((key.to_owned(), markets))
+        }).collect()
+}
+
+pub(super) async fn load_indicator_count(client: &LbClient, market: ScreenerMarket, key: &str) -> Option<u64> {
+    let payload = client.get_raw("/v1/calc/filter/indicator/drawing", &[("market", market.code()), ("key", key)])
+        .await.ok()?;
+    drawing_count(&payload.data)
+}
+
+fn drawing_count(data: &Value) -> Option<u64> {
+    let bins = data["items"].as_array()?;
+    bins.iter().try_fold(0_u64, |total, bin| {
+        let count = &bin["item_values"][1];
+        let count = count.as_u64().or_else(|| count.as_str()?.parse().ok())?;
+        total.checked_add(count)
+    })
 }
 
 pub(super) async fn search(client: &LbClient, body: Value) -> lb_client::Result<ScreenerResult> {
@@ -354,7 +513,6 @@ fn decode_strategies(data: &Value) -> Vec<OfficialStrategy> {
     // `data` 可能是 envelope 整体（get_raw）或已解包（typed get）；两处都兼容
     let root = data.get("data").unwrap_or(data);
     let Some(list) = root.get("strategys").and_then(Value::as_array) else {
-        eprintln!("选股器策略响应无法解析：缺少 data.strategys");
         return Vec::new();
     };
     list.iter()
@@ -413,9 +571,19 @@ fn decode_result(data: &Value) -> lb_client::Result<ScreenerResult> {
             let counter_id = item.get("counter_id")?.as_str()?.to_owned();
             let name = item.get("name")?.as_str()?.to_owned();
             let mut m = std::collections::HashMap::new();
+            let mut price_text = None;
+            let mut industry = None;
             for ind in item.get("indicators")?.as_array()? {
-                if let (Some(k), Some(v)) = (ind["key"].as_str(), num(&ind["value"])) {
-                    m.insert(k.to_owned(), v);
+                let Some(key) = ind["key"].as_str() else { continue };
+                let value = &ind["value"];
+                if key == "filter_industry" {
+                    industry = value.as_str().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned);
+                }
+                if let Some(number) = num(value) {
+                    m.insert(key, number);
+                    if key == "filter_prevclose" {
+                        price_text = Some(value.as_str().map_or_else(|| value.to_string(), |price| price.trim().to_owned()));
+                    }
                 }
             }
             let g = |k: &str| m.get(k).copied();
@@ -440,6 +608,7 @@ fn decode_result(data: &Value) -> lb_client::Result<ScreenerResult> {
                 symbol: symbol_from_counter(&counter_id),
                 counter_id,
                 name,
+                price: price_text,
                 fundamentals: ScreenerFundamentals {
                     shares_in_billions,
                     pe: g("filter_pettm").unwrap_or(f64::NAN),
@@ -450,19 +619,32 @@ fn decode_result(data: &Value) -> lb_client::Result<ScreenerResult> {
                         .map(|v| v / 1e8)
                         .unwrap_or(f64::NAN),
                     debt_ratio: g("filter_la").unwrap_or(f64::NAN),
+                    assets_in_hundred_millions: g("filter_assets").map(|value| value / 1e8),
+                    leverage: g("filter_leverage"),
+                    book_value_per_share: g("filter_bpsmrq"),
+                    book_value_growth: g("filter_bpsgrowthyoy"),
+                    revenue_in_hundred_millions: g("filter_sales").map(|value| value / 1e8),
+                    net_income_in_hundred_millions: g("filter_netincome").map(|value| value / 1e8),
+                    earnings_per_share: g("filter_epsttm"),
                     return_on_equity: g("filter_roe").unwrap_or(f64::NAN),
                     net_margin: g("filter_netmargin").unwrap_or(f64::NAN),
                     profit_growth: g("filter_netincomegrowthyoy").unwrap_or(f64::NAN),
                     revenue_growth: g("filter_salesgrowthyoy").unwrap_or(f64::NAN),
                     earnings_per_share_growth: g("filter_epsgrowthyoy").unwrap_or(f64::NAN),
                     dividend_growth: g("filter_dpsyoy").unwrap_or(f64::NAN),
+                    return_on_assets: g("filter_roa"),
+                    asset_turnover: g("filter_asset_turnover"),
+                    asset_growth: g("filter_assetgrowthyoy"),
+                    dividend_payout: g("filter_dpseps"),
+                    five_year_average_dividend: g("filter_fiveyearavgdps"),
+                    dividend_per_share: g("filter_dividend"),
                     month_change: g("filter_prevonemonthchg").unwrap_or(f64::NAN),
                     year_change: g("filter_prevyearchg").unwrap_or(f64::NAN),
-                    last_price: g("filter_prevclose").unwrap_or(f64::NAN),
                     change: g("filter_prevchg").unwrap_or(f64::NAN),
                     turnover_yuan: g("filter_balance").unwrap_or(f64::NAN),
                     volume: g("filter_total_amount").unwrap_or(f64::NAN),
                     deepseek_concept: false,
+                    industry,
                 },
             })
         })
@@ -477,6 +659,17 @@ fn decode_result(data: &Value) -> lb_client::Result<ScreenerResult> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn adds_indicator_bucket_counts_and_preserves_unknowns() {
+        assert_eq!(drawing_count(&json!({"items":[
+            {"item_values":["-2.4", "18"]},
+            {"item_values":["-0.3", 32]},
+            {"item_values":["0.1", "160"]},
+        ]})), Some(210));
+        assert_eq!(drawing_count(&json!({"items":[{"item_values":["0.1","invalid"]}]})), None);
+        assert_eq!(drawing_count(&json!({})), None);
+    }
 
     #[test]
     fn decodes_official_strategy_shape() {
@@ -525,6 +718,36 @@ mod tests {
     }
 
     #[test]
+    fn decodes_new_fundamentals_and_preserves_unknown_values() {
+        let result = decode_result(&json!({"total": 2, "items": [
+            {"counter_id":"ST/HK/700","name":"有数据","indicators":[
+                {"key":"filter_roa","value":"-5.2"},
+                {"key":"filter_asset_turnover","value":0.62},
+                {"key":"filter_assetgrowthyoy","value":"11.2"},
+                {"key":"filter_dpseps","value":30.1},
+                {"key":"filter_fiveyearavgdps","value":"1.01"},
+                {"key":"filter_dividend","value":0}
+            ]},
+            {"counter_id":"ST/HK/789","name":"暂无数据","indicators":[
+                {"key":"filter_fiveyearavgdps","value":null}
+            ]}
+        ]})).unwrap();
+        let present = &result.hits[0].fundamentals;
+        let missing = &result.hits[1].fundamentals;
+        for (actual, expected, unknown) in [
+            (present.return_on_assets, -5.2, missing.return_on_assets),
+            (present.asset_turnover, 0.62, missing.asset_turnover),
+            (present.asset_growth, 11.2, missing.asset_growth),
+            (present.dividend_payout, 30.1, missing.dividend_payout),
+            (present.five_year_average_dividend, 1.01, missing.five_year_average_dividend),
+            (present.dividend_per_share, 0.0, missing.dividend_per_share),
+        ] {
+            assert_eq!(actual, Some(expected));
+            assert_eq!(unknown, None);
+        }
+    }
+
+    #[test]
     fn distinguishes_missing_results_from_empty_matches() {
         assert!(decode_result(&json!({"items":[]})).is_err());
         assert!(decode_result(&json!({"total":1,"items":[{}]})).is_err());
@@ -534,6 +757,20 @@ mod tests {
                 .hits
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn screener_keeps_price_precision_and_industry_text() {
+        let result = decode_result(&json!({"total": 1, "items": [{
+            "counter_id": "ST/US/PBLA",
+            "name": "Sample",
+            "indicators": [
+                {"key": "filter_prevclose", "value": "0.0002"},
+                {"key": "filter_industry", "value": " 生物科技 "}
+            ]
+        }]})).unwrap();
+        assert_eq!(result.hits[0].price.as_deref(), Some("0.0002"));
+        assert_eq!(result.hits[0].fundamentals.industry.as_deref(), Some("生物科技"));
     }
 
     #[test]

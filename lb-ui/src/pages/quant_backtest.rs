@@ -85,14 +85,27 @@ impl MovingAverageCross {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum DateRange {
+    RecentMonths(u32),
+    Between(NaiveDate, NaiveDate),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PositionSize {
+    Fraction(f64),
+    Shares(u64),
+}
+
 pub(super) struct Request {
     pub(super) strategy: MovingAverageCross,
     pub(super) id: String,
     pub(super) symbol: String,
-    pub(super) months: u32,
+    pub(super) range: DateRange,
     pub(super) initial_cash: f64,
     pub(super) slippage: f64,
-    pub(super) position: f64,
+    pub(super) commission: f64,
+    pub(super) position: PositionSize,
     pub(super) as_of: DateTime<Utc>,
 }
 
@@ -114,6 +127,14 @@ impl Request {
             Ok((day, i32::from(z.hour()) * 60 + i32::from(z.minute())))
         };
         let (today, minute) = local(self.as_of)?;
+        let (from, to) = match self.range {
+            DateRange::RecentMonths(months) => (
+                today.checked_sub_months(Months::new(months)).ok_or("回测区间无效")?,
+                today,
+            ),
+            DateRange::Between(from, to) if from < to && to <= today => (from, to),
+            DateRange::Between(..) => return Err("回测起始日期须早于结束日期，结束日期不能晚于交易所今天".into()),
+        };
         let mut days = Vec::with_capacity(candles.len());
         for candle in candles {
             let time = if candle.time.unsigned_abs() >= 100_000_000_000 {
@@ -128,7 +149,7 @@ impl Request {
             } else {
                 local(time)?.0
             };
-            if day > today || (day == today && minute < close_minute) {
+            if day > to || (day == today && minute < close_minute) {
                 continue;
             }
             if ![candle.open, candle.close]
@@ -144,11 +165,12 @@ impl Request {
             return Err("历史日线含重复交易日".into());
         }
         let (last_day, last) = *days.last().ok_or("暂无已完成的历史日线")?;
-        let from = today
-            .checked_sub_months(Months::new(self.months))
-            .ok_or("回测区间无效")?;
         let MovingAverageCross { fast, slow, .. } = self.strategy;
-        let start = days.partition_point(|(day, _)| *day < from).max(slow + 1);
+        let start = days.partition_point(|(day, _)| *day < from);
+        if matches!(self.range, DateRange::Between(..)) && start <= slow {
+            return Err(format!("所选起始日期前的日线不足，至少需要 {} 根预热日线", slow + 1));
+        }
+        let start = start.max(slow + 1);
         if days.len().saturating_sub(start) < 2 {
             return Err(format!(
                 "区间内日线不足，双均线计算需要至少 {slow} 根预热日线和两个回测交易日"
@@ -179,22 +201,29 @@ impl Request {
             if let Some((qty, cost)) = position {
                 if previous >= 0. && current < 0. {
                     let price = candle.open * (1. - self.slippage);
-                    cash += price * qty as f64;
+                    let proceeds = price * qty as f64;
+                    let commission = proceeds * self.commission;
+                    cash += proceeds - commission;
                     trades.push(self.trade(
                         day,
                         SignalDirection::CloseLong,
                         price,
                         qty,
-                        Some((price - cost) * qty as f64),
+                        Some(proceeds - commission - cost),
                     ));
                     position = None;
                 }
             } else if previous <= 0. && current > 0. {
                 let price = candle.open * (1. + self.slippage);
-                let qty = (cash * self.position / price).floor() as u64;
-                if qty > 0 {
-                    cash -= price * qty as f64;
-                    position = Some((qty, price));
+                let unit_cost = price * (1. + self.commission);
+                let qty = match self.position {
+                    PositionSize::Fraction(fraction) => (cash * fraction / unit_cost).floor() as u64,
+                    PositionSize::Shares(shares) => shares,
+                };
+                let cost = qty as f64 * unit_cost;
+                if qty > 0 && cost <= cash {
+                    cash -= cost;
+                    position = Some((qty, cost));
                     trades.push(self.trade(day, SignalDirection::OpenLong, price, qty, None));
                 }
             }
@@ -248,6 +277,10 @@ impl Request {
         {
             return Err("回测结果超出数值范围，请检查历史行情与初始资金".into());
         }
+        let sizing = match self.position {
+            PositionSize::Fraction(fraction) => format!("单次投入可用资金的 {:.2}%", fraction * 100.),
+            PositionSize::Shares(shares) => format!("固定 {shares} 股，资金不足时跳过开仓"),
+        };
         Ok(BacktestRun {
             id: self.id,
             strategy_name: self.strategy.label(),
@@ -270,10 +303,10 @@ impl Request {
             daily_pnl,
             trades,
             assumptions: format!(
-                "收盘确认信号，下一交易日开盘按整股模拟成交。初始资金 {:.2}，仓位 {:.2}%，滑点 {:.2}%。佣金、税费和每手股数未计入。基准为同期持有同一标的。",
+                "收盘确认信号，在下一交易日开盘模拟成交。初始本金 {:.2}，{sizing}。单边滑点 {:.2}%，手续费 {:.2}%。税费和每手股数未计入。基准为同期持有同一标的。",
                 self.initial_cash,
-                self.position * 100.,
-                self.slippage * 100.
+                self.slippage * 100.,
+                self.commission * 100.
             ),
         })
     }
@@ -292,6 +325,7 @@ impl Request {
             direction,
             price,
             qty,
+            commission: price * qty as f64 * self.commission,
             pnl,
         }
     }
@@ -333,10 +367,11 @@ mod tests {
             strategy: MovingAverageCross::default(),
             id: "test".into(),
             symbol: "AAPL.US".into(),
-            months: 3,
+            range: DateRange::RecentMonths(3),
             initial_cash: 1000.,
             slippage: 0.01,
-            position: 0.5,
+            commission: 0.0,
+            position: PositionSize::Fraction(0.5),
             as_of: (from + chrono::Days::new(64))
                 .and_hms_opt(15, 0, 0)
                 .unwrap()
@@ -359,6 +394,32 @@ mod tests {
         assert_eq!(run.trade_count, 1);
         assert!(run.range_label.contains("2025-03-05"));
         assert!(run.profit_loss_ratio.is_none());
+    }
+
+    #[test]
+    fn custom_dates_and_fixed_shares_include_both_commissions() {
+        let (mut request, candles) = history();
+        let date = |value: &str| value.parse::<NaiveDate>().unwrap();
+        request.range = DateRange::Between(date("2025-02-05"), date("2025-03-01"));
+        request.position = PositionSize::Shares(10);
+        request.commission = 0.01;
+
+        let run = request.run(candles).unwrap();
+        assert!(run.range_label.starts_with("2025-02-05 至 2025-03-01"));
+        let [sell, buy] = run.trades.as_slice() else {
+            panic!("expected an entry and an exit");
+        };
+        assert_eq!(buy.qty, 10);
+        assert_eq!(sell.qty, 10);
+        assert!((buy.commission - 2.02).abs() < 1e-9);
+        assert!((sell.commission - sell.price * 0.1).abs() < 1e-9);
+        let net = (sell.price - buy.price) * 10. - buy.commission - sell.commission;
+        assert!((sell.pnl.unwrap() - net).abs() < 1e-9);
+        assert!((run.strategy_return - net / 10.).abs() < 1e-9);
+
+        let (mut request, candles) = history();
+        request.range = DateRange::Between(date("2025-01-10"), date("2025-03-01"));
+        assert!(matches!(request.run(candles), Err(message) if message.contains("预热")));
     }
 
     #[test]
@@ -412,7 +473,7 @@ mod tests {
         );
         let (mut request, candles) = history();
         request.strategy = strategy;
-        request.position = strategy.position_percent / 100.;
+        request.position = PositionSize::Fraction(strategy.position_percent / 100.);
         let run = request.run(candles).unwrap();
         assert_eq!(run.strategy_name, "双均线交叉（5 / 20）");
         assert_eq!(run.trades.last().unwrap().qty, 12);

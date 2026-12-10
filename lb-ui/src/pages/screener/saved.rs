@@ -25,6 +25,8 @@ pub(super) struct SavedStrategy {
     pub(super) market: MarketFilter,
     pub(super) deepseek_only: bool,
     #[serde(default)]
+    pub(super) scope: [Option<crate::store::ScopeOption>; 2],
+    #[serde(default)]
     pub(super) updated_at: u64,
     preset_id: String,
     filters: Vec<(FilterField, f64)>,
@@ -42,6 +44,7 @@ impl SavedStrategy {
             name,
             market,
             deepseek_only,
+            scope: [None, None],
             updated_at: now_unix_secs(),
             preset_id: preset.id.to_owned(),
             filters: FILTER_FIELDS
@@ -209,10 +212,13 @@ mod tests {
         save(&path, new(MarketFilter::Us, thresholds), false).unwrap();
 
         thresholds[0] = Some(12.0);
-        save(&path, new(market, thresholds), true).unwrap();
+        let mut updated = new(market, thresholds);
+        updated.scope[1] = Some(crate::store::ScopeOption { id: 71, name: "AI 数据中心".into() });
+        save(&path, updated, true).unwrap();
         let reloaded = load(&path).unwrap();
         assert_eq!(reloaded.len(), 2);
         assert_eq!(reloaded[0].market, market);
+        assert_eq!(reloaded[0].scope[1].as_ref().unwrap().id, 71);
         assert_eq!(reloaded[0].preset().id, preset.id);
         assert_eq!(reloaded[0].thresholds(), thresholds);
         assert_eq!(reloaded[1].thresholds(), preset.thresholds(market));

@@ -1,4 +1,4 @@
-use std::{fmt::Display, str::FromStr, sync::Arc, time::Duration};
+use std::{fmt::Display, str::FromStr, sync::Arc, time::{Duration, SystemTime}};
 
 use reqwest::{Method, StatusCode, Url};
 use serde::{
@@ -12,8 +12,8 @@ use tokio::{
 };
 
 use crate::{
-    ChangeAlert, Credentials, FlowDetail, LbError, QuoteSocket, Result, ScanChallenge,
-    auth::ScanReply, http_sign, proto::gateway,
+    ChangeAlert, Credentials, FlowDetail, GridOrderBatch, LbError, OrderBatch, OrderQuery, QuoteSocket, Result,
+    ScanChallenge, auth::ScanReply, http_sign, order_symbol, proto::gateway,
 };
 
 const API_ORIGIN: &str = "https://api.lbkrs.com/";
@@ -38,6 +38,24 @@ static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::const_new(None);
 pub struct RestResponse<T> {
     pub status: StatusCode,
     pub data: T,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RecentTrade {
+    pub trade: crate::proto::quote::Trade,
+    pub exchange_id: Option<u32>,
+}
+
+impl RecentTrade {
+    pub fn exchange_name(&self) -> Option<&'static str> {
+        // exchange_detail from the desktop /v2/quote/app_config response.
+        const NAMES: [&str; 19] = [
+            "AMEX", "BX", "NSX", "EDGA", "EDGX", "LTSE", "CHX", "NYSE", "ARCA", "NASDAQ",
+            "PHLX", "FINRA", "IEX", "BYX", "BZX", "MIAX", "MEMX", "BOATS", "IBKR",
+        ];
+        let index = self.exchange_id?.checked_sub(1)? as usize;
+        NAMES.get(index).copied()
+    }
 }
 
 /// 会话续期观察者：滚动刷新成功后以新凭证 JSON 调用
@@ -209,6 +227,30 @@ impl LbClient {
             .await
     }
 
+    pub async fn flow_aggregate(&self, counter_id: &str) -> Result<RestResponse<Value>> {
+        self.get(
+            "/v1/quote/flow/aggregate",
+            &[("counter_id", counter_id), ("line_num", "20")],
+        )
+        .await
+    }
+
+    pub async fn us_short_trades(
+        &self,
+        counter_id: &str,
+        last_timestamp: i64,
+    ) -> Result<RestResponse<Value>> {
+        self.get(
+            "/v2/quote/us_short_trades",
+            &[
+                ("counter_id", counter_id),
+                ("last_timestamp", &last_timestamp.to_string()),
+                ("page_size", "20"),
+            ],
+        )
+        .await
+    }
+
     /// 桌面端同款K线接口：REST GET /v3/quote/kline，protobuf 响应（lb.quote.gateway.KlineResponse）。
     /// 实测（2026-11-25 客户端日志）：A股/港股/美股统一走此接口，counter 全格式（ST/US/AAPL 等）。
     /// line_type 用官方 Period 枚举值（1=1m, 5=5m, 1000=日K, 2000=周K, 3000=月K）。
@@ -302,6 +344,14 @@ impl LbClient {
 
     pub async fn social_topics(&self, query: &[(&str, &str)]) -> Result<RestResponse<Value>> {
         self.get("/v2/social/topics", query).await
+    }
+
+    pub async fn stock_news_posts(&self, counter_id: &str) -> Result<RestResponse<Value>> {
+        self.post_raw(
+            "/content/stock_news/posts",
+            json!({"counter_ids": [counter_id], "limit": 30}),
+        )
+        .await
     }
 
     /// 财务中心（官方 financial-hub 面板）接口族，2026-11-30 实测全部 200：
@@ -404,25 +454,30 @@ impl LbClient {
         .await
     }
 
-    /// ETF 评级与风格信息。普通股票会返回空字段。
-    pub async fn stock_info_etf_info(&self, counter_id: &str) -> Result<RestResponse<Value>> {
+    pub async fn leveraged_etfs_by_underlying(
+        &self,
+        counter_id: &str,
+    ) -> Result<RestResponse<Value>> {
         self.get(
-            "/v1/stock-info/etf-info",
+            "/v1/stock-info/get_li_etfs_by_underlying",
             &[("counter_id", counter_id)],
         )
         .await
     }
 
-    /// ETF 持仓配置。普通股票会返回空的 `info` 数组。
-    pub async fn stock_info_asset_allocation(
-        &self,
-        counter_id: &str,
-    ) -> Result<RestResponse<Value>> {
-        self.get(
-            "/v2/stock-info/asset-allocation",
-            &[("counter_id", counter_id)],
-        )
-        .await
+    pub async fn etfs_holding_stock(&self, counter_id: &str) -> Result<RestResponse<Value>> {
+        self.get("/v2/stock-info/reverse/stock", &[("counter_id", counter_id)])
+            .await
+    }
+
+    pub async fn company_overview(&self, counter_id: &str) -> Result<RestResponse<Value>> {
+        self.get("/stock-info/comp-overview", &[("counter_id", counter_id)])
+            .await
+    }
+
+    pub async fn company_profile(&self, counter_id: &str) -> Result<RestResponse<Value>> {
+        self.get("/stock-info/company-wiki-agg", &[("counter_id", counter_id)])
+            .await
     }
 
     pub async fn social_activities_featured(&self) -> Result<RestResponse<Value>> {
@@ -838,11 +893,26 @@ impl LbClient {
     /// 已验证的接口应当补上强类型方法（如 `timeshares`）。
     /// Recent exchange trades returned by the desktop quote service.
     pub async fn recent_trades(&self, symbol: &str, count: usize) -> Result<Vec<crate::proto::quote::Trade>> {
+        Ok(self.recent_trades_with_exchanges(symbol, count).await?
+            .into_iter().map(|row| row.trade).collect())
+    }
+
+    pub async fn recent_trades_with_exchanges(&self, symbol: &str, count: usize) -> Result<Vec<RecentTrade>> {
+        self.desktop_trades(symbol, count, false).await
+    }
+
+    pub async fn pre_market_trades(&self, symbol: &str, count: usize) -> Result<Vec<RecentTrade>> {
+        self.desktop_trades(symbol, count, true).await
+    }
+
+    async fn desktop_trades(&self, symbol: &str, count: usize, pre_market: bool) -> Result<Vec<RecentTrade>> {
         use crate::proto::quote::Trade;
 
         #[derive(Deserialize)]
         struct QuoteTrades {
             trades: Vec<TradeRow>,
+            #[serde(default)]
+            display_exchange: bool,
         }
 
         #[derive(Deserialize)]
@@ -853,27 +923,37 @@ impl LbClient {
             trade_type: String,
             direction: i32,
             trade_session: i32,
+            exchange_id: Option<u32>,
         }
 
         let counter = crate::desktop_counter_id(symbol);
         let count = count.to_string();
-        let response: RestResponse<QuoteTrades> = self.get(
-            "/v1/quote/trades",
-            &[("counter_id", &counter), ("count", &count)],
-        ).await?;
-        let mut trades = response.data.trades.into_iter().map(|row| {
+        let mut query = vec![("counter_id", counter.as_str()), ("count", count.as_str())];
+        if pre_market {
+            // This endpoint selects the session with trade_type.
+            query.push(("trade_type", "1"));
+        }
+        let response: RestResponse<QuoteTrades> = self.get("/v1/quote/trades", &query).await?;
+        let QuoteTrades { trades, display_exchange } = response.data;
+        if pre_market && trades.iter().any(|trade| trade.trade_session != 1) {
+            return Err(LbError::Invalid("pre-market trade session"));
+        }
+        let mut trades = trades.into_iter().map(|row| {
             let volume = row.amount.parse().map_err(|_| LbError::Invalid("trade quantity"))?;
             let timestamp = row.timestamp.parse().map_err(|_| LbError::Invalid("trade timestamp"))?;
             if volume <= 0 || timestamp <= 0 || crate::market::decimal(&row.price)? <= 0. {
                 return Err(LbError::Invalid("trade response data"));
             }
-            Ok(Trade {
-                price: row.price, volume, timestamp, trade_type: row.trade_type,
-                direction: row.direction, trade_session: row.trade_session,
+            Ok(RecentTrade {
+                trade: Trade {
+                    price: row.price, volume, timestamp, trade_type: row.trade_type,
+                    direction: row.direction, trade_session: row.trade_session,
+                },
+                exchange_id: row.exchange_id.filter(|&id| display_exchange && id != 0),
             })
         }).collect::<Result<Vec<_>>>()?;
         trades.reverse();
-        trades.sort_by_key(|trade| std::cmp::Reverse(trade.timestamp));
+        trades.sort_by_key(|row| std::cmp::Reverse(row.trade.timestamp));
         Ok(trades)
     }
 
@@ -1289,6 +1369,75 @@ impl OpenApi {
         drop(last);
         let response: RestResponse<Otp> = decode_response(response?, ENDPOINT).await?;
         QuoteSocket::connect_with_otp(WS_URL, response.data.otp).await
+    }
+}
+
+/// The OpenAPI trade.read integration uses a user-authorized OAuth token.
+pub struct OrderReader {
+    api: OpenApi,
+    origin: Url,
+}
+
+impl OrderReader {
+    pub fn new(token: String) -> Result<Self> {
+        Self::with_origin(token, Url::parse("https://openapi.longbridge.com/").expect("static OpenAPI origin"))
+    }
+
+    pub(crate) fn with_origin(token: String, origin: Url) -> Result<Self> {
+        if token.is_empty() {
+            return Err(LbError::AccountAuthorizationRequired);
+        }
+        Ok(Self { api: OpenApi::new(token)?, origin })
+    }
+
+    pub async fn orders(&self, query: OrderQuery, workspace_symbol: &str) -> Result<OrderBatch> {
+        let symbol = order_symbol(workspace_symbol).ok_or(LbError::Invalid("order symbol"))?;
+        let endpoint = match query {
+            OrderQuery::Today => "/v1/trade/order/today",
+            OrderQuery::History { .. } => "/v1/trade/order/history",
+        };
+        let mut url = self.origin.join(endpoint).map_err(|_| LbError::Invalid("OpenAPI path"))?;
+        url.query_pairs_mut().append_pair("symbol", &symbol);
+        if let OrderQuery::History { days } = query {
+            if !(1..=90).contains(&days) {
+                return Err(LbError::Invalid("order history range"));
+            }
+            let end = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_secs();
+            let start = end.saturating_sub(u64::from(days) * 86_400);
+            url.query_pairs_mut()
+                .append_pair("start_at", &start.to_string())
+                .append_pair("end_at", &end.to_string());
+        }
+        let mut batch: OrderBatch = self.read(url, endpoint).await?;
+        batch.orders.retain(|row| order_symbol(&row.symbol).as_deref() == Some(symbol.as_str()));
+        batch.orders.sort_by_key(|row| std::cmp::Reverse(row.submitted_at));
+        Ok(batch)
+    }
+
+    pub async fn grid_orders(&self, workspace_symbol: &str, page: u32) -> Result<GridOrderBatch> {
+        const ENDPOINT: &str = "/v1/gridtrading/list";
+        if page == 0 {
+            return Err(LbError::Invalid("grid order page"));
+        }
+        let symbol = order_symbol(workspace_symbol).ok_or(LbError::Invalid("order symbol"))?;
+        let mut url = self.origin.join(ENDPOINT).map_err(|_| LbError::Invalid("OpenAPI path"))?;
+        url.query_pairs_mut().append_pair("symbol", &symbol)
+            .append_pair("page", &page.to_string()).append_pair("limit", "50");
+        let mut batch: GridOrderBatch = self.read(url, ENDPOINT).await?;
+        batch.orders.retain(|row| order_symbol(&row.symbol).as_deref() == Some(symbol.as_str()));
+        Ok(batch)
+    }
+
+    async fn read<T: DeserializeOwned>(&self, url: Url, endpoint: &str) -> Result<T> {
+        let mut last = wait_for_rest_slot().await;
+        let response = self.api.http.get(url)
+            .bearer_auth(&*self.api.token)
+            .header("accept", "application/json")
+            .header("content-type", "application/json; charset=utf-8");
+        *last = Some(Instant::now());
+        let response = response.send().await;
+        drop(last);
+        Ok(decode_response(response?, endpoint).await?.data)
     }
 }
 

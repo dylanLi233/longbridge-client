@@ -2,16 +2,25 @@ use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::component::dock::{
-    BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, PanelInfo, PanelState,
+    BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, DockState, PanelInfo, PanelState,
 };
 use gpui_kit::{App, Window, px};
 use rusqlite::{Connection, OptionalExtension, params, types::ValueRef};
 use serde::{Deserialize, Serialize};
 
-use crate::prefs::AppPrefs;
+use crate::{
+    panels::{
+        stock_account::{STOCK_POSITIONS, STOCK_TRADE},
+        stock_orders::{GRID_ORDERS, HISTORY_ORDERS, TODAY_ORDERS},
+        watchlist_research::{FINANCIAL_PANEL, PROFILE_PANEL},
+    },
+    prefs::AppPrefs,
+};
 
 const MAINSPACE_ID: &str = "main";
 const MAINSPACE_VERSION: i32 = 2;
+const STOCK_BOTTOM_TABS: &[&str] = &[STOCK_TRADE, TODAY_ORDERS, HISTORY_ORDERS, GRID_ORDERS, STOCK_POSITIONS];
+const WATCHLIST_RIGHT_TABS: &[&str] = &["quotes", "news", FINANCIAL_PANEL, PROFILE_PANEL];
 
 #[derive(Clone, Copy)]
 pub(crate) enum LayoutPage {
@@ -104,11 +113,22 @@ impl LayoutStore {
             .optional()?;
         value
             .map(|bytes| {
-                let layout: WorkspaceLayout = serde_json::from_slice(&bytes)?;
+                let mut layout: WorkspaceLayout = serde_json::from_slice(&bytes)?;
                 ensure!(
                     layout.dock_area.version == Some(page.version()),
                     "布局版本不一致"
                 );
+                match page {
+                    LayoutPage::Stock => add_dock_tabs(
+                        &mut layout.dock_area, DockPlacement::Bottom, TODAY_ORDERS,
+                        STOCK_BOTTOM_TABS,
+                    ),
+                    LayoutPage::Watchlist => add_dock_tabs(
+                        &mut layout.dock_area, DockPlacement::Right, "quotes",
+                        &[FINANCIAL_PANEL, PROFILE_PANEL],
+                    ),
+                    _ => {}
+                }
                 Ok(layout.dock_area)
             })
             .transpose()
@@ -149,6 +169,59 @@ impl LayoutStore {
     }
 }
 
+fn add_dock_tabs(
+    layout: &mut DockAreaState,
+    placement: DockPlacement,
+    anchor: &str,
+    names: &[&str],
+) {
+    fn contains(panel: &PanelState, name: &str) -> bool {
+        panel.panel_name == name || panel.children.iter().any(|child| contains(child, name))
+    }
+
+    fn tab_group<'a>(panel: &'a mut PanelState, anchor: Option<&str>) -> Option<&'a mut PanelState> {
+        if matches!(panel.info, PanelInfo::Tabs { .. })
+            && anchor.is_none_or(|name| panel.children.iter().any(|child| child.panel_name == name))
+        {
+            return Some(panel);
+        }
+        panel.children.iter_mut().find_map(|child| tab_group(child, anchor))
+    }
+
+    let absent = |name| {
+        std::iter::once(&layout.center)
+            .chain([&layout.left_dock, &layout.right_dock, &layout.bottom_dock]
+                .into_iter().filter_map(|dock| dock.as_ref().map(DockState::panel)))
+            .all(|panel| !contains(panel, name))
+    };
+    let tabs: Vec<_> = names.iter().copied().filter(|name| absent(name)).map(PanelState::new).collect();
+    if tabs.is_empty() {
+        return;
+    }
+    let region = match placement {
+        DockPlacement::Bottom => &mut layout.bottom_dock,
+        DockPlacement::Right => &mut layout.right_dock,
+        _ => return,
+    };
+    if let Some(dock) = region {
+        let mut panel = dock.panel().clone();
+        let anchor = contains(&panel, anchor).then_some(anchor);
+        if (anchor.is_some() || placement == DockPlacement::Bottom)
+            && let Some(group) = tab_group(&mut panel, anchor)
+        {
+            group.children.extend(tabs);
+            *dock = DockState::new(panel, placement, dock.size(), dock.open());
+        }
+    } else if placement == DockPlacement::Bottom {
+        let panel = PanelState {
+            panel_name: "TabPanel".to_owned(),
+            children: tabs,
+            info: PanelInfo::tabs(0),
+        };
+        *region = Some(DockState::new(panel, placement, px(240.), true));
+    }
+}
+
 const DOCK_PLACEMENTS: [DockPlacement; 3] = [
     DockPlacement::Left,
     DockPlacement::Right,
@@ -159,6 +232,7 @@ const MIN_CENTER_HEIGHT: f32 = 220.;
 
 /// Reuse this workspace's panel entities, which are also used by navigation and actions.
 pub(crate) fn restore_dock(
+    page: LayoutPage,
     dock: &gpui_kit::Entity<DockArea>,
     state: DockAreaState,
     window: &mut Window,
@@ -173,7 +247,7 @@ pub(crate) fn restore_dock(
         .map(|panel| (panel.panel_name(cx), panel.clone()))
         .collect();
     let panel_count = panels.len();
-    let center = build_layout(&state.center, &mut panels, cx)?;
+    let center = build_layout(page, &state.center, &mut panels, cx)?.context("布局缺少中心面板")?;
     let mut docks = Vec::new();
     for (placement, region) in
         DOCK_PLACEMENTS
@@ -187,8 +261,9 @@ pub(crate) fn restore_dock(
                     && region.size() > px(0.),
                 "无效的停靠区 {placement:?}"
             );
-            let layout = build_layout(region.panel(), &mut panels, cx)?;
-            docks.push((placement, region, layout));
+            if let Some(layout) = build_layout(page, region.panel(), &mut panels, cx)? {
+                docks.push((placement, region, layout));
+            }
         }
     }
     ensure!(panels.len() < panel_count, "布局没有可用面板");
@@ -230,10 +305,11 @@ pub(crate) fn restore_dock(
 }
 
 fn build_layout(
+    page: LayoutPage,
     state: &PanelState,
     panels: &mut HashMap<&'static str, Arc<dyn BasePanelView>>,
     cx: &App,
-) -> Result<DockLayout> {
+) -> Result<Option<DockLayout>> {
     match &state.info {
         PanelInfo::Stack { sizes, axis } => {
             ensure!(
@@ -247,17 +323,18 @@ fn build_layout(
             } else {
                 DockLayout::v_split()
             };
+            let mut removed_all = !state.children.is_empty();
             for (child, size) in state.children.iter().zip(sizes) {
                 ensure!(
                     size.as_f32().is_finite() && *size >= px(0.),
                     "无效的拆分尺寸"
                 );
-                layout = layout.child(
-                    build_layout(child, panels, cx)?,
-                    (*size > px(0.)).then_some(*size),
-                );
+                if let Some(child) = build_layout(page, child, panels, cx)? {
+                    removed_all = false;
+                    layout = layout.child(child, (*size > px(0.)).then_some(*size));
+                }
             }
-            Ok(layout)
+            Ok((!removed_all).then_some(layout))
         }
         PanelInfo::Tabs { active_index } => {
             ensure!(
@@ -265,17 +342,48 @@ fn build_layout(
                 "无效的面板标签组"
             );
             let mut layout = DockLayout::tabs();
-            for child in &state.children {
+            let mut active = 0;
+            let mut remaining = 0;
+            let mut children: Vec<_> = state.children.iter().enumerate().collect();
+            let order = match page {
+                LayoutPage::Stock => Some(STOCK_BOTTOM_TABS),
+                LayoutPage::Watchlist => Some(WATCHLIST_RIGHT_TABS),
+                _ => None,
+            };
+            if let Some(order) = order {
+                let slots: Vec<_> = children.iter().enumerate().filter_map(|(slot, (_, panel))| {
+                    order.contains(&panel.panel_name.as_str()).then_some(slot)
+                }).collect();
+                if slots.len() == order.len() {
+                    let mut ordered: Vec<_> = slots.iter().map(|&slot| children[slot]).collect();
+                    ordered.sort_by_key(|(_, panel)| order.iter().position(|name| *name == panel.panel_name));
+                    for (slot, panel) in slots.into_iter().zip(ordered) {
+                        children[slot] = panel;
+                    }
+                }
+            }
+            for (index, child) in children {
                 ensure!(
                     matches!(child.info, PanelInfo::Panel(_)) && child.children.is_empty(),
                     "无效的面板节点"
                 );
+                // Older stock and watchlist layouts can still contain these panels.
+                if matches!(child.panel_name.as_str(), "financial-hub" | "wiki")
+                    || (matches!(page, LayoutPage::Watchlist) && child.panel_name == "discussion")
+                    || (matches!(page, LayoutPage::Stock) && matches!(child.panel_name.as_str(), "FlowPanel" | "AlertsPanel"))
+                {
+                    continue;
+                }
                 let panel = panels
                     .remove(child.panel_name.as_str())
                     .with_context(|| format!("不支持或重复的面板 {}", child.panel_name))?;
+                if index == *active_index {
+                    active = remaining;
+                }
+                remaining += 1;
                 layout = layout.panel_view(panel, cx);
             }
-            Ok(layout.active_index(*active_index))
+            Ok((remaining > 0 || state.children.is_empty()).then(|| layout.active_index(active)))
         }
         PanelInfo::Panel(_) => anyhow::bail!("布局节点缺少容器: {}", state.panel_name),
     }

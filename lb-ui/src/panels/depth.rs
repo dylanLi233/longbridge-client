@@ -1,3 +1,7 @@
+mod activity;
+
+use std::time::Duration;
+
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -20,11 +24,17 @@ pub struct DepthPanel {
     store: Entity<QuoteStoreEntity>,
     focus_handle: FocusHandle,
     trades_only: bool,
+    watchlist: bool,
     trade_columns: usize,
     preview_symbol: Option<String>,
     trades_symbol: String,
-    recent_trades: Option<Result<Vec<lb_client::proto::quote::Trade>, String>>,
+    trades_pre_market: bool,
+    pre_market_refresh: Option<Task<()>>,
+    recent_trades: Option<Result<Vec<lb_client::RecentTrade>, String>>,
     recent_trade_task: Option<Task<()>>,
+    activity_symbol: String,
+    activity: Option<crate::store::quote_activity::QuoteActivity>,
+    activity_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -43,6 +53,16 @@ impl gpui_kit::base::dock::Panel for DepthPanel {
 
     fn closable(&self, _: &App) -> bool {
         false
+    }
+
+    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
+        if !active {
+            self.pre_market_refresh = None;
+            if self.activity_task.is_some() {
+                self.clear_activity();
+                cx.notify();
+            }
+        }
     }
 }
 
@@ -75,15 +95,23 @@ impl DepthPanel {
             &store,
             window,
             |this, _, ev: &QuoteStoreUiEvent, _, cx| match ev {
-                QuoteStoreUiEvent::SelectionChanged
-                    if !this.trades_only
-                        && this.trades_symbol != this.symbol(this.store.read(cx)) =>
-                {
-                    this.recent_trades = None;
-                    this.recent_trade_task = None;
+                QuoteStoreUiEvent::SelectionChanged if !this.trades_only => {
+                    let symbol = this.symbol(this.store.read(cx));
+                    let trades_changed = this.trades_symbol != symbol;
+                    let activity_changed = this.activity_symbol != symbol;
+                    if trades_changed {
+                        this.pre_market_refresh = None;
+                        this.recent_trades = None;
+                        this.recent_trade_task = None;
+                    }
+                    if activity_changed {
+                        this.clear_activity();
+                    }
                     cx.notify();
                 }
                 QuoteStoreUiEvent::SessionChanged => {
+                    this.clear_activity();
+                    this.pre_market_refresh = None;
                     this.recent_trades = None;
                     this.recent_trade_task = None;
                     if this.preview_symbol.is_some() && this.store.read(cx).logged_in() {
@@ -102,13 +130,24 @@ impl DepthPanel {
             store,
             focus_handle,
             trades_only: false,
+            watchlist: false,
             trade_columns: 1,
             preview_symbol: None,
             trades_symbol: String::new(),
+            trades_pre_market: false,
+            pre_market_refresh: None,
             recent_trades: None,
             recent_trade_task: None,
+            activity_symbol: String::new(),
+            activity: None,
+            activity_task: None,
             _subscriptions: vec![sub],
         }
+    }
+
+    pub(crate) fn for_watchlist(mut self) -> Self {
+        self.watchlist = true;
+        self
     }
 
     pub(crate) fn for_screener(
@@ -156,8 +195,10 @@ impl DepthPanel {
         if symbol.is_empty() || !store.logged_in() {
             return;
         }
+        let pre_market = self.is_pre_market(store);
         self.trades_symbol = symbol.clone();
-        match store.recent_trades(symbol.clone()) {
+        self.trades_pre_market = pre_market;
+        match store.recent_trades(symbol.clone(), pre_market) {
             Ok(receiver) => {
                 self.recent_trade_task = Some(cx.spawn(async move |view, cx| {
                     let result = receiver
@@ -166,7 +207,8 @@ impl DepthPanel {
                         .and_then(|result| result.map_err(|error| error.to_string()));
                     let _ = view.update(cx, |this, cx| {
                         this.recent_trade_task = None;
-                        if this.symbol(this.store.read(cx)) == symbol {
+                        let store = this.store.read(cx);
+                        if this.symbol(store) == symbol && this.is_pre_market(store) == pre_market {
                             this.recent_trades = Some(result);
                         }
                         cx.notify();
@@ -178,6 +220,36 @@ impl DepthPanel {
         cx.notify();
     }
 
+    fn is_pre_market(&self, store: &QuoteStoreEntity) -> bool {
+        !self.trades_only
+            && self.symbol(store) == store.selected_symbol()
+            && store.stock_quote_detail().value().and_then(|result| result.as_deref().ok())
+                .is_some_and(|detail| detail.is_pre_market())
+    }
+
+    fn update_pre_market_refresh(&mut self, pre_market: bool, cx: &mut Context<Self>) {
+        if !pre_market {
+            self.pre_market_refresh = None;
+        } else if self.pre_market_refresh.is_none() {
+            let executor = cx.background_executor().clone();
+            self.pre_market_refresh = Some(cx.spawn(async move |panel, cx| {
+                loop {
+                    executor.timer(Duration::from_secs(5)).await;
+                    let keep_refreshing = panel.update(cx, |panel, cx| {
+                        if !panel.is_pre_market(panel.store.read(cx)) {
+                            return false;
+                        }
+                        panel.load_recent_trades(cx);
+                        true
+                    });
+                    if !keep_refreshing.unwrap_or(false) {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
     fn render_recent_trades(&self, symbol: &str, cx: &Context<Self>) -> impl IntoElement {
         let loading = self.recent_trade_task.is_some();
         let label = match (loading, &self.recent_trades) {
@@ -185,6 +257,20 @@ impl DepthPanel {
             (_, Some(Err(_))) => "重试",
             (_, Some(Ok(_))) => "刷新",
             _ => "查询最新 30 笔",
+        };
+        let session = self.recent_trades.as_ref().and_then(|result| {
+            let trades = result.as_ref().ok()?;
+            let session = trades.first()?.trade.trade_session;
+            trades.iter().all(|row| row.trade.trade_session == session)
+                .then_some(session)
+        });
+        let title = match session {
+            Some(0) => "逐笔成交（盘中）",
+            Some(1) => "逐笔成交（盘前）",
+            Some(2) => "逐笔成交（盘后）",
+            Some(3) => "逐笔成交（夜盘）",
+            _ if self.trades_pre_market => "逐笔成交（盘前）",
+            _ => "逐笔成交",
         };
         v_flex()
             .w_full()
@@ -201,7 +287,7 @@ impl DepthPanel {
                         div()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("逐笔成交"),
+                            .child(title),
                     )
                     .child(
                         Button::new("recent-trades-load")
@@ -213,7 +299,7 @@ impl DepthPanel {
                             .on_click(cx.listener(|this, _, _, cx| this.load_recent_trades(cx))),
                     ),
             )
-            .when(!loading, |panel| match &self.recent_trades {
+            .when(!loading || matches!(self.recent_trades, Some(Ok(_))), |panel| match &self.recent_trades {
                 None => panel,
                 Some(Err(error)) => panel.child(
                     div()
@@ -234,13 +320,17 @@ impl DepthPanel {
                         .child("暂无逐笔成交数据"),
                 ),
                 Some(Ok(trades)) => {
-                    let volume = trades.iter().map(|trade| trade.volume as f64).sum::<f64>();
-                    let amount = trades
-                        .iter()
-                        .map(|trade| {
-                            trade.price.parse::<f64>().unwrap_or_default() * trade.volume as f64
-                        })
-                        .sum::<f64>();
+                    let show_exchange = trades.iter().any(|row| row.exchange_id.is_some());
+                    let eastern = self.trades_pre_market
+                        .then(|| jiff::tz::TimeZone::get("America/New_York").ok()).flatten();
+                    let time_label = if eastern.is_some() { "美东时间" } else { "本机时间" };
+                    let (up, down) = up_down_colors(symbol, cx);
+                    let volume = trades.iter().map(|row| row.trade.volume as f64).sum::<f64>();
+                    let amount: Option<f64> = trades.iter().map(|row| {
+                        let trade = &row.trade;
+                        let price = trade.price.parse::<f64>().ok().filter(|price| price.is_finite())?;
+                        Some(price * trade.volume as f64)
+                    }).sum();
                     let summary = div()
                         .px_2()
                         .py_1()
@@ -251,7 +341,7 @@ impl DepthPanel {
                             "最近 {} 笔 · 成交量 {} · 成交额 {}",
                             trades.len(),
                             format_compact_cn(volume),
-                            format_compact_cn(amount)
+                            amount.map_or_else(|| "—".to_owned(), format_compact_cn)
                         ));
                     let columns = self.trade_columns.min(trades.len());
                     let rows = trades.len() / columns;
@@ -274,16 +364,19 @@ impl DepthPanel {
                                         .child(
                                             trade_row(
                                                 [
-                                                    "本机时间".into(),
+                                                    time_label.into(),
                                                     "成交价".into(),
                                                     "成交量".into(),
                                                 ],
+                                                ("方向", cx.theme().muted_foreground),
+                                                show_exchange.then(|| "交易所".to_owned()),
                                                 cx,
                                             )
                                             .bg(cx.theme().secondary)
                                             .text_color(cx.theme().muted_foreground),
                                         )
-                                        .children(trades[start..end].iter().map(|trade| {
+                                        .children(trades[start..end].iter().map(|row| {
+                                            let trade = &row.trade;
                                             let time = if trade.timestamp >= 100_000_000_000 {
                                                 chrono::DateTime::from_timestamp_millis(
                                                     trade.timestamp,
@@ -293,10 +386,12 @@ impl DepthPanel {
                                             }
                                             .map_or_else(
                                                 || "—".to_owned(),
-                                                |time| {
-                                                    time.with_timezone(&chrono::Local)
-                                                        .format("%H:%M:%S")
-                                                        .to_string()
+                                                |time| match &eastern {
+                                                    Some(zone) => jiff::Timestamp::from_second(time.timestamp())
+                                                        .map_or_else(|_| "—".to_owned(), |timestamp| {
+                                                            zone.to_datetime(timestamp).strftime("%H:%M:%S").to_string()
+                                                        }),
+                                                    None => time.with_timezone(&chrono::Local).format("%H:%M:%S").to_string(),
                                                 },
                                             );
                                             trade_row(
@@ -305,6 +400,16 @@ impl DepthPanel {
                                                     trade.price.clone(),
                                                     trade.volume.to_string(),
                                                 ],
+                                                match trade.direction {
+                                                    0 => ("◆", cx.theme().muted_foreground),
+                                                    1 => ("▼", down),
+                                                    2 => ("▲", up),
+                                                    _ => ("—", cx.theme().muted_foreground),
+                                                },
+                                                show_exchange.then(|| row.exchange_name().map_or_else(
+                                                    || row.exchange_id.map_or_else(|| "—".to_owned(), |id| format!("#{id}")),
+                                                    str::to_owned,
+                                                )),
                                                 cx,
                                             )
                                         }))
@@ -316,21 +421,41 @@ impl DepthPanel {
     }
 }
 
-fn trade_row(values: [String; 3], cx: &App) -> Div {
+fn trade_row(
+    values: [String; 3],
+    (direction, color): (&'static str, Hsla),
+    exchange: Option<String>,
+    cx: &App,
+) -> Div {
     h_flex()
         .w_full()
         .h_5()
-        .gap_1()
-        .px_2()
+        .gap_0p5()
+        .px_1p5()
         .font_family(cx.theme().mono_font_family.clone())
-        .children(values.into_iter().enumerate().map(|(ix, value)| {
+        .children(values.into_iter().zip([3.75, 3.125, 2.625]).enumerate().map(|(ix, (value, width))| {
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(rems(width))
                 .truncate()
-                .when(ix == 0, |cell| cell.min_w(rems(3.75)))
                 .when(ix > 0, |cell| cell.text_right())
                 .child(value)
+        }))
+        .child(
+            div()
+                .w(rems(1.625))
+                .flex_shrink_0()
+                .text_center()
+                .text_color(color)
+                .child(direction),
+        )
+        .children(exchange.map(|name| {
+            div()
+                .w(rems(3.375))
+                .flex_shrink_0()
+                .truncate()
+                .text_right()
+                .child(name)
         }))
 }
 
@@ -431,6 +556,13 @@ impl Render for DepthPanel {
         if self.trades_only {
             return self.render_recent_trades(&symbol, cx).into_any_element();
         }
+        let pre_market = self.is_pre_market(store);
+        if self.trades_pre_market != pre_market {
+            self.trades_pre_market = pre_market;
+            self.recent_trade_task = None;
+            self.recent_trades = None;
+        }
+        self.update_pre_market_refresh(pre_market, cx);
         if !symbol.is_empty() && self.recent_trades.is_none() && self.recent_trade_task.is_none() {
             let panel = cx.entity().downgrade();
             cx.defer(move |cx| {
@@ -439,6 +571,14 @@ impl Render for DepthPanel {
                         panel.load_recent_trades(cx);
                     }
                 });
+            });
+        }
+        let counter = lb_client::desktop_counter_id(&symbol);
+        let shows_activity = counter.starts_with("ST/") && !symbol.is_empty();
+        if shows_activity && self.activity_symbol != symbol {
+            let panel = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = panel.update(cx, |view, cx| view.load_activity(cx));
             });
         }
         let store = self.store.read(cx);
@@ -458,15 +598,23 @@ impl Render for DepthPanel {
                 .unwrap_or("盘口")
         };
         let columns = self.trade_columns;
+        let show_exchange = self.recent_trades.as_ref().and_then(|result| result.as_ref().ok())
+            .is_some_and(|rows| rows.iter().any(|row| row.exchange_id.is_some()));
+        let minimum_column_width = if show_exchange { 16. } else { 12. };
         let weak = cx.entity().downgrade();
         v_flex()
             .id("depth-with-trades")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("行情内容")
+            .debug_selector(|| "depth-with-trades".into())
             .size_full()
+            .min_h_0()
             .on_prepaint(move |bounds, window, cx| {
                 let width = bounds.size.width / window.rem_size();
-                let next = if width >= 36. {
+                let next = if width >= minimum_column_width * 3. {
                     3
-                } else if width >= 24. {
+                } else if width >= minimum_column_width * 2. {
                     2
                 } else {
                     1
@@ -513,6 +661,7 @@ impl Render for DepthPanel {
                     ),
             )
             .child(self.render_recent_trades(&symbol, cx))
+            .when(shows_activity, |panel| panel.child(self.render_activity(&symbol, &counter, cx)))
             .into_any_element()
     }
 }

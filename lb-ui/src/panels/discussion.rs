@@ -70,15 +70,13 @@ impl DiscussionPanel {
             &store,
             window,
             |_, _, ev: &QuoteStoreUiEvent, _, cx| match ev {
-                QuoteStoreUiEvent::StockDetailsChanged | QuoteStoreUiEvent::SelectionChanged => {
+                QuoteStoreUiEvent::StockDetailsChanged | QuoteStoreUiEvent::SelectionChanged
+                | QuoteStoreUiEvent::SessionChanged => {
                     cx.notify();
                 }
                 _ => {}
             },
         );
-
-        // 首帧就把请求发出去，不用等用户点开 tab
-        store.update(cx, |store, cx| store.load_discussion(cx));
 
         Self {
             store,
@@ -90,10 +88,15 @@ impl DiscussionPanel {
 
 impl Render for DiscussionPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // `RemoteData` 没实现 Clone，这里必须借 store 的读锁拿引用，
-        // 写 `.clone()` 只是复制了 `&RemoteData`，看着像复制其实是空操作。
-        let store_ref = self.store.read(cx);
-        let state = store_ref.discussion();
+        let store = self.store.read(cx);
+        if !store.logged_in() {
+            return crate::pages::data_login(cx).into_any_element();
+        }
+        if matches!(store.discussion(), RemoteData::Idle | RemoteData::LoginRequired) {
+            let store = self.store.clone();
+            cx.defer(move |cx| store.update(cx, |store, cx| store.load_discussion(cx)));
+        }
+        let state = self.store.read(cx).discussion();
         let mono = cx.theme().mono_font_family.clone();
 
         let body = match state {

@@ -26,11 +26,18 @@ use crate::{
     },
     store::{
         CalendarEntry, CalendarView, HEATMAP_CN_CONNECT, HeatmapData, HeatmapStock, HeatmapMetric, MarketQuoteFields, QuoteStoreEntity,
-        QuoteStoreUiEvent, RemoteData, SectorDataset, SectorQuote, SectorReturnPeriod, SectorRow, US_POPULAR_SYMBOLS,
+        QuoteStoreUiEvent, RemoteData, SectorDataset, SectorQuote, SectorReturnPeriod, SectorRow,
     },
 };
 
 actions!(lb_market, [OpenSelectedQuote]);
+
+const MARKET_TABS: [MarketFilter; 4] = [
+    MarketFilter::Us,
+    MarketFilter::Hk,
+    MarketFilter::Cn,
+    MarketFilter::Sg,
+];
 
 #[derive(Debug, Clone)]
 pub enum MarketViewEvent {
@@ -65,18 +72,25 @@ enum QuoteBoardFilter {
     All,
     MainBoard,
     TechGrowth,
+    StockConnect,
+    GrowthEnterprise,
+    StarMarket,
     Indexes,
 }
 
 impl QuoteBoardFilter {
     fn available_in(self, market: MarketFilter) -> bool {
-        matches!(self, Self::All | Self::Indexes)
-            || matches!(market, MarketFilter::Hk | MarketFilter::Sh | MarketFilter::Sz)
+        match self {
+            Self::All | Self::Indexes => true,
+            Self::MainBoard | Self::TechGrowth => {
+                matches!(market, MarketFilter::Hk | MarketFilter::Sh | MarketFilter::Sz)
+            }
+            Self::StockConnect | Self::GrowthEnterprise | Self::StarMarket => market == MarketFilter::Cn,
+        }
     }
 
     fn label(self, market: MarketFilter) -> &'static str {
         match (self, market) {
-            (QuoteBoardFilter::All, MarketFilter::Us) => "全部美股",
             (QuoteBoardFilter::All, _) => "全部",
             // 官方港股用「主板 / GEM」，不是「蓝筹 / 科技互联网」
             (QuoteBoardFilter::MainBoard, MarketFilter::Hk) => "主板",
@@ -87,14 +101,23 @@ impl QuoteBoardFilter {
             (QuoteBoardFilter::TechGrowth, MarketFilter::Sh) => "科创板",
             (QuoteBoardFilter::TechGrowth, MarketFilter::Sz) => "创业板",
             (QuoteBoardFilter::TechGrowth, _) => "创业板",
+            (QuoteBoardFilter::StockConnect, _) => "A 股通",
+            (QuoteBoardFilter::GrowthEnterprise, _) => "创业板",
+            (QuoteBoardFilter::StarMarket, _) => "科创板",
             (QuoteBoardFilter::Indexes, _) => "指数",
         }
     }
 
     fn matches(self, symbol: &str, market: MarketFilter) -> bool {
         match self {
-            Self::All => true,
+            Self::All | Self::StockConnect => true,
             Self::Indexes => symbol.starts_with("IX/"),
+            Self::GrowthEnterprise => {
+                MarketFilter::Sz.matches_symbol(symbol) && Self::TechGrowth.matches(symbol, MarketFilter::Sz)
+            }
+            Self::StarMarket => {
+                MarketFilter::Sh.matches_symbol(symbol) && Self::TechGrowth.matches(symbol, MarketFilter::Sh)
+            }
             Self::MainBoard | Self::TechGrowth => {
                 let code = if let Some(counter) = symbol.strip_prefix("ST/") {
                     let Some((_, code)) = counter.split_once('/') else { return false };
@@ -119,6 +142,10 @@ impl QuoteBoardFilter {
                 }
             }
         }
+    }
+
+    fn dataset(self, market: MarketFilter) -> &'static str {
+        if self == Self::StockConnect { HEATMAP_CN_CONNECT } else { heatmap_market_param(market) }
     }
 }
 
@@ -816,7 +843,6 @@ impl MarketView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // 顶栏默认选中官方 `USHKSHSZSG` 的首位（美股）
         let market = MarketFilter::default_tab();
         let owner = cx.weak_entity();
         let sector_table = cx.new(|cx| {
@@ -1095,10 +1121,10 @@ impl MarketView {
 
     fn heatmap_dataset(&self) -> &'static str {
         let market = heatmap_market_param(self.market);
-        if self.tab == MarketTab::Heatmap && market == "CN" && self.heatmap_connect_only {
-            HEATMAP_CN_CONNECT
-        } else {
-            market
+        match self.tab {
+            MarketTab::Overview => self.board_filter.dataset(self.market),
+            MarketTab::Heatmap if market == "CN" && self.heatmap_connect_only => HEATMAP_CN_CONNECT,
+            _ => market,
         }
     }
 
@@ -1142,6 +1168,7 @@ impl MarketView {
         }
         self.board_filter = filter;
         self.refresh_quotes(cx);
+        self.ensure_heatmap(cx);
         cx.notify();
     }
 
@@ -1538,56 +1565,6 @@ impl MarketView {
         div().flex_1().min_h_0().w_full().child(chart)
     }
 
-    fn render_popular_stocks(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let store = self.store.read(cx);
-        v_flex()
-            .w_full()
-            .flex_shrink_0()
-            .px_4()
-            .py_3()
-            .gap_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("热门标的"))
-            .child(h_flex().w_full().gap_2().children(US_POPULAR_SYMBOLS.iter().map(|&symbol| {
-                let ticker = symbol.trim_start_matches("US/");
-                let quote = store.quote(symbol);
-                let price = quote
-                    .map(|q| q.last_done.as_str())
-                    .filter(|price| !price.is_empty())
-                    .unwrap_or("—");
-                let rate = quote
-                    .and_then(|q| q.change_percent.parse::<f64>().ok())
-                    .filter(|rate| rate.is_finite());
-                let change = rate.map_or_else(
-                    || "—".to_owned(),
-                    |rate| format!("{:+.2}%", rate * 100.0),
-                );
-                let color = rate.map_or(cx.theme().muted_foreground, |rate| {
-                    change_color(rate, symbol, cx)
-                });
-                Button::new(symbol)
-                    .outline()
-                    .accessibility_label(ticker)
-                    .flex_1()
-                    .min_w_0()
-                    .h_auto()
-                    .px_3()
-                    .py_2()
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap_1()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(ticker))
-                            .child(market_quote_line(price.to_owned(), change, color, cx)),
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(MarketViewEvent::OpenStock(symbol.to_owned()));
-                    }))
-            })))
-    }
-
     fn reload_market_overview(&self, cx: &mut Context<Self>) {
         self.store
             .update(cx, QuoteStoreEntity::load_market_overview);
@@ -1861,7 +1838,7 @@ impl MarketView {
 
     /// 行情列表区（官方 quote_list 面板）：顶部筛选条 + 虚拟化表格。
     fn render_quote_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let market = heatmap_market_param(self.market);
+        let market = self.board_filter.dataset(self.market);
         let snapshot = self.store.read(cx).heatmap(market);
         let rows = self.quote_table_rows(cx);
         let status = if self.board_filter == QuoteBoardFilter::Indexes {
@@ -1905,6 +1882,9 @@ impl MarketView {
                                     QuoteBoardFilter::All,
                                     QuoteBoardFilter::MainBoard,
                                     QuoteBoardFilter::TechGrowth,
+                                    QuoteBoardFilter::StockConnect,
+                                    QuoteBoardFilter::GrowthEnterprise,
+                                    QuoteBoardFilter::StarMarket,
                                     QuoteBoardFilter::Indexes,
                                 ]
                                 .into_iter()
@@ -1962,24 +1942,6 @@ impl MarketView {
             )
     }
 
-    /// 行业趋势区（官方 industry_trend 面板）：复用热门板块带，作为独立面板占位。
-    /// 美股市场下额外挂上官方「热门股票」条。
-    fn render_industry_trend(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .when(self.market == MarketFilter::Us, |band| {
-                band.child(
-                    div()
-                        .flex_shrink_0()
-                        .child(self.render_popular_stocks(cx)),
-                )
-            })
-            .child(self.render_hot_sectors_band(cx))
-    }
-
     /// 大盘指数区（官方 market_indices 面板）。
     fn render_market_indices(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
@@ -2013,15 +1975,15 @@ impl MarketView {
     /// 官方市场页 Overview 布局（源自官方 DockAreaState 落库数据）：
     ///
     /// ```text
-    /// <上下> 421.45 : 278.51 : 206.04  →  46.5% : 30.7% : 22.7%
+    /// <上下> 指数及市场动态 → 热门板块 → 行情列表
     ///   <左右> 492.51 : 462.25 : 373.24  →  37.1% : 34.8% : 28.1%
     ///     market_indices | market_monitor | trend_distribution
     ///   industry_trend
     ///   quote_list
     /// ```
     fn render_overview(&self, cx: &mut Context<Self>) -> AnyElement {
-        const TOP_BAND: f32 = 0.4652;
-        const MID_BAND: f32 = 0.3074;
+        const TOP_BAND: f32 = 0.27;
+        const MID_BAND: f32 = 0.36;
         const INDICES_COL: f32 = 0.3709;
         const MONITOR_COL: f32 = 0.3481;
 
@@ -2043,7 +2005,7 @@ impl MarketView {
             );
         let industry = v_flex().size_full().overflow_hidden()
             .debug_selector(|| "mkt-overview-industry".into())
-            .child(self.render_industry_trend(cx));
+            .child(self.render_hot_sectors_band(cx));
         let quotes = div().size_full().overflow_hidden()
             .debug_selector(|| "mkt-overview-quotes".into())
             .child(self.render_quote_list(cx));
@@ -2052,7 +2014,7 @@ impl MarketView {
             v_resizable("mkt-overview")
                 .with_state(&self.overview_split)
                 .child(resizable_panel().flex_basis(relative(TOP_BAND))
-                    .size_range(px(146.)..Pixels::MAX).child(top))
+                    .size_range(px(200.)..Pixels::MAX).child(top))
                 .child(resizable_panel().flex_basis(relative(MID_BAND))
                     .size_range(px(84.)..Pixels::MAX).child(industry))
                 .child(resizable_panel().flex_basis(relative(1.0 - TOP_BAND - MID_BAND))
@@ -2545,7 +2507,7 @@ impl Render for MarketView {
                     .border_color(cx.theme().border)
                     .child(
                         h_flex().gap_3().items_center().children(
-                            MarketFilter::SELECTABLE
+                            MARKET_TABS
                                 .into_iter()
                                 .map(|m| {
                                     let active = self.market == m;
@@ -2608,7 +2570,7 @@ fn market_quote_rows(store: &QuoteStoreEntity, market: MarketFilter, board: Quot
     let mut live: HashMap<_, _> = store.quotes().filter(|quote| matches(&quote.symbol))
         .map(|quote| (lb_client::desktop_counter_id(&quote.symbol), quote)).collect();
     let mut rows = Vec::new();
-    if board != QuoteBoardFilter::Indexes && let Some(snapshot) = store.heatmap(heatmap_market_param(market)).value() {
+    if board != QuoteBoardFilter::Indexes && let Some(snapshot) = store.heatmap(board.dataset(market)).value() {
         let mut seen = std::collections::HashSet::new();
         for industry in &snapshot.industries {
             let name: Arc<str> = industry.name.as_str().into();
@@ -2648,6 +2610,9 @@ fn market_quote_rows(store: &QuoteStoreEntity, market: MarketFilter, board: Quot
             (Some(a), Some(b)) => b.total_cmp(&a),
             (a, b) => b.is_some().cmp(&a.is_some()),
         });
+    }
+    if board == QuoteBoardFilter::StockConnect {
+        return rows;
     }
     for quote in store.quotes().filter(|quote| matches(&quote.symbol)) {
         let counter_id = lb_client::desktop_counter_id(&quote.symbol);

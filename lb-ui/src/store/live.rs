@@ -9,28 +9,26 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-use lb_client::{Credentials, LbClient, LbError, desktop_counter_id};
+use lb_client::{Credentials, GridOrderBatch, LbClient, LbError, OrderBatch, OrderQuery, OrderReader, desktop_counter_id};
 use serde::Deserialize;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::prefs::MarketFilter;
 
 use super::quant::{Alert, Backtest, Strategy, decode_list};
+use super::watchlist_finance::{FinanceTab, WatchlistFinance};
 use super::{
     constituents::{self, IndexConstituents},
     discussion::{self, DiscussionComment},
-    financial::{self},
     finance_calendar::{self},
     heatmap::{self},
     screener::{self},
-    wiki::{self},
     market_indexes::MarketIndexes,
     market_overview::{MarketOverview, MarketQuoteFields},
     market_sectors::{self, SectorDataset, SectorQuote, SectorRow},
     options::{self, OptionActivity, OptionChain, OptionExpiration, OptionExpirations},
     portfolio::{self, PnlTrend, Portfolio, TradeAnalysis},
     stock_details::{FinancialConsensus, FinancialPeriod, Shareholders},
-    topics::{self, Topics},
 };
 
 /// 指数分时线（当日分钟级价格序列，REST /v5/quote/stock/timeshares）
@@ -163,6 +161,16 @@ pub enum Command {
     ImportDesktop,
     KeepAlive,
     Portfolio,
+    StockOrders {
+        symbol: String,
+        query: OrderQuery,
+        output: tokio::sync::oneshot::Sender<lb_client::Result<OrderBatch>>,
+    },
+    GridOrders {
+        symbol: String,
+        page: u32,
+        output: tokio::sync::oneshot::Sender<lb_client::Result<GridOrderBatch>>,
+    },
     TradeAnalysis(&'static str),
     PnlTrend(&'static str),
     Shareholders(String),
@@ -178,9 +186,15 @@ pub enum Command {
         symbol: String,
         output: tokio::sync::oneshot::Sender<lb_client::Result<lb_contract::FlowDetail>>,
     },
+    QuoteActivity {
+        symbol: String,
+        include_short_trades: bool,
+        output: tokio::sync::oneshot::Sender<super::quote_activity::QuoteActivity>,
+    },
     RecentTrades {
         symbol: String,
-        output: tokio::sync::oneshot::Sender<lb_client::Result<Vec<lb_client::proto::quote::Trade>>>,
+        pre_market: bool,
+        output: tokio::sync::oneshot::Sender<lb_client::Result<Vec<lb_client::RecentTrade>>>,
     },
     ScreenerQuotePreview {
         symbol: String,
@@ -202,18 +216,22 @@ pub enum Command {
         output: tokio::sync::oneshot::Sender<Result<Option<IndexTimeline>, String>>,
     },
     StockQuoteDetail(String),
+    RelatedEtfs(String),
+    CompanyProfile(String),
     /// 指数成分股（REST /v2/discovery/index-constituents）
     IndexConstituents(String),
-    /// 个股资讯 / 讨论（REST /v2/social/topics）
-    StockTopics(String),
-    /// 财务中心（官方 financial-hub 面板，stock-info 接口族）
-    FinancialHub(String),
-    /// wiki 个股全景（估值对比 / 派息历史 / 一致预期）
-    Wiki(String),
+    /// 个股与自选共用的股票资讯。
+    StockNews {
+        symbol: String,
+        output: tokio::sync::oneshot::Sender<Result<super::StockNews, String>>,
+    },
+    WatchlistFinance(String, FinanceTab, FinancialPeriod),
     /// 热力图（官方 industry_chart，market 参数）
     Heatmap(String),
-    /// 官方选股器：推荐策略（CN/HK/US 三市场一次拉）
+    /// 首次加载四个市场的策略及筛选字典。
     ScreenerStrategies,
+    RefreshScreenerStrategies(screener::ScreenerMarket),
+    ScreenerIndicatorCount(screener::ScreenerMarket, &'static str),
     /// 官方选股器：筛选查询
     ScreenerSearch(u64, serde_json::Value),
     /// 财报日历：期间每天的条数。
@@ -259,12 +277,14 @@ pub enum Event {
     /// 指数分时线：Err 携带具体原因，界面必须显示，不留空白
     IndexTimeline(String, Result<IndexTimeline, String>),
     StockQuoteDetail(String, Result<Box<screener::ScreenerQuoteDetail>, String>),
+    RelatedEtfs(String, super::RelatedEtfs),
+    CompanyProfile(String, Result<Box<super::StockProfile>, String>),
     IndexConstituents(String, Option<IndexConstituents>),
-    StockTopics(String, Result<Topics, String>),
-    FinancialHub(String, Option<financial::FinancialHub>),
-    Wiki(String, Option<wiki::StockWiki>),
+    WatchlistFinance(String, FinanceTab, FinancialPeriod, Result<WatchlistFinance, String>),
     Heatmap(String, Option<heatmap::HeatmapData>),
     ScreenerStrategies(screener::ScreenerStrategies),
+    ScreenerStrategiesRefreshed(screener::ScreenerMarket, Result<Vec<screener::OfficialStrategy>, String>),
+    ScreenerIndicatorCount(screener::ScreenerMarket, &'static str, Option<u64>),
     ScreenerSearch(u64, lb_client::Result<screener::ScreenerResult>),
     FinanceCalendarWeek(u64, Option<finance_calendar::CalendarWeek>),
     FinanceCalendarWeekPreview(u64, Option<finance_calendar::CalendarWeekPreview>),
@@ -367,6 +387,30 @@ pub(super) fn start(
                             }
                             Event::KeepAliveFinished { result, expired }
                         }
+                        Command::StockOrders { symbol, query, mut output } => {
+                            tokio::spawn(async move {
+                                tokio::select! {
+                                    biased;
+                                    _ = output.closed() => {}
+                                    result = async { order_reader()?.orders(query, &symbol).await } => {
+                                        let _ = output.send(result);
+                                    }
+                                }
+                            });
+                            continue;
+                        }
+                        Command::GridOrders { symbol, page, mut output } => {
+                            tokio::spawn(async move {
+                                tokio::select! {
+                                    biased;
+                                    _ = output.closed() => {}
+                                    result = async { order_reader()?.grid_orders(&symbol, page).await } => {
+                                        let _ = output.send(result);
+                                    }
+                                }
+                            });
+                            continue;
+                        }
                         _ if client.credentials().await.is_none() => Event::SessionLost,
                         Command::Portfolio => Event::Portfolio(Portfolio::load(&client).await),
                         Command::TradeAnalysis(market) => {
@@ -462,10 +506,29 @@ pub(super) fn start(
                             });
                             continue;
                         }
-                        Command::RecentTrades { symbol, output: trades } => {
+                        Command::QuoteActivity { symbol, include_short_trades, output: activity } => {
                             let client = client.clone();
                             tokio::spawn(async move {
-                                let _ = trades.send(client.recent_trades(&symbol, 30).await);
+                                if !activity.is_closed() {
+                                    let result = super::quote_activity::QuoteActivity::load(
+                                        &client, &symbol, include_short_trades,
+                                    ).await;
+                                    let _ = activity.send(result);
+                                }
+                            });
+                            continue;
+                        }
+                        Command::RecentTrades { symbol, pre_market, output } => {
+                            let client = client.clone();
+                            tokio::spawn(async move {
+                                if !output.is_closed() {
+                                    let result = if pre_market {
+                                        client.pre_market_trades(&symbol, 30).await
+                                    } else {
+                                        client.recent_trades_with_exchanges(&symbol, 30).await
+                                    };
+                                    let _ = output.send(result);
+                                }
                             });
                             continue;
                         }
@@ -534,10 +597,24 @@ pub(super) fn start(
                             continue;
                         }
                         Command::StockQuoteDetail(symbol) => {
-                            let result = screener::ScreenerQuoteDetail::load(&client, &symbol).await
-                                .map(Box::new).map_err(|error| error.to_string());
-                            Event::StockQuoteDetail(symbol, result)
+                            let client = client.clone();
+                            let output = output.clone();
+                            tokio::spawn(async move {
+                                let result = screener::ScreenerQuoteDetail::load(&client, &symbol).await
+                                    .map(Box::new).map_err(|error| error.to_string());
+                                let event = Event::StockQuoteDetail(symbol, result).after_request(&client).await;
+                                let _ = output.send(event);
+                            });
+                            continue;
                         }
+                        Command::RelatedEtfs(symbol) => Event::RelatedEtfs(
+                            symbol.clone(),
+                            super::related_etfs::load(&client, &symbol).await,
+                        ),
+                        Command::CompanyProfile(symbol) => Event::CompanyProfile(
+                            symbol.clone(),
+                            super::company_profile::load(&client, &symbol).await.map(Box::new),
+                        ),
                         Command::IndexConstituents(symbol) => {
                             // load 内部已记录失败原因，这里只传 None
                             Event::IndexConstituents(
@@ -545,18 +622,18 @@ pub(super) fn start(
                                 constituents::load(&client, &symbol).await,
                             )
                         }
-                        Command::StockTopics(symbol) => Event::StockTopics(
-                            symbol.clone(),
-                            topics::load(&client, &symbol).await,
+                        Command::WatchlistFinance(symbol, tab, period) => Event::WatchlistFinance(
+                            symbol.clone(), tab, period, WatchlistFinance::load(&client, &symbol, tab, period).await,
                         ),
-                        Command::FinancialHub(symbol) => Event::FinancialHub(
-                            symbol.clone(),
-                            financial::load(&client, &symbol).await,
-                        ),
-                        Command::Wiki(symbol) => Event::Wiki(
-                            symbol.clone(),
-                            wiki::load(&client, &symbol).await,
-                        ),
+                        Command::StockNews { symbol, output } => {
+                            let client = client.clone();
+                            tokio::spawn(async move {
+                                if !output.is_closed() {
+                                    let _ = output.send(super::StockNews::load(&client, &symbol).await);
+                                }
+                            });
+                            continue;
+                        }
                         Command::Heatmap(market) => Event::Heatmap(
                             market.clone(),
                             heatmap::load(&client, &market).await,
@@ -564,8 +641,33 @@ pub(super) fn start(
                         Command::ScreenerStrategies => {
                             Event::ScreenerStrategies(screener::load_strategies(&client).await)
                         }
+                        Command::RefreshScreenerStrategies(market) => {
+                            let client = client.clone();
+                            let output = output.clone();
+                            tokio::spawn(async move {
+                                let result = screener::load_market_strategies(&client, market).await;
+                                let _ = output.send(Event::ScreenerStrategiesRefreshed(market, result));
+                            });
+                            continue;
+                        }
+                        Command::ScreenerIndicatorCount(market, key) => {
+                            let client = client.clone();
+                            let output = output.clone();
+                            tokio::spawn(async move {
+                                let count = screener::load_indicator_count(&client, market, key).await;
+                                let _ = output.send(Event::ScreenerIndicatorCount(market, key, count));
+                            });
+                            continue;
+                        }
                         Command::ScreenerSearch(request, body) => {
-                            Event::ScreenerSearch(request, screener::search(&client, body).await)
+                            let client = client.clone();
+                            let output = output.clone();
+                            tokio::spawn(async move {
+                                let result = screener::search(&client, body).await;
+                                let event = Event::ScreenerSearch(request, result).after_request(&client).await;
+                                let _ = output.send(event);
+                            });
+                            continue;
                         }
                         Command::FinanceCalendarWeek(request, market, start, end) => {
                             let markets = finance_calendar::market_codes(market);
@@ -594,6 +696,14 @@ pub(super) fn start(
             });
         })?;
     Ok((commands, events))
+}
+
+fn order_reader() -> lb_client::Result<OrderReader> {
+    let path = env::var_os("LB_ORDER_TOKEN_FILE")
+        .filter(|path| !path.is_empty())
+        .ok_or(LbError::AccountAuthorizationRequired)?;
+    let token = fs::read_to_string(path)?;
+    OrderReader::new(token.trim().to_owned())
 }
 
 async fn scan(
